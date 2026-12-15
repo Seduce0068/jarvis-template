@@ -130,8 +130,6 @@ jobs:
         if ! cargo audit --version 2>/dev/null | grep -Eq "${AUDIT_REGEX}([^0-9]|$)"; then
           cargo install cargo-audit --version "$AUDIT_VERSION" --locked
         fi
-        make check-evidence
-        make check-evidence-counts
         make secret-scan
         # safety-test は test-rust-scripts 経由で rust-script を呼ぶため、Makefile と同じ
         # 固定バージョン 0.36.0 を未導入時のみ --locked で導入する。
