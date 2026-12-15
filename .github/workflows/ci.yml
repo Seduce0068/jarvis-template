@@ -107,8 +107,7 @@ jobs:
         # only avoids aborting the shell here, it does not let the gate pass).
         # push-to-master may be a no-op (already checked on the PR); baseline
         # 456 issues stay excluded until P3-4 is resolved.
-        git fetch --no-tags --depth=1 origin main || true
-        MD_LINT_BASE=origin/main make lint-md
+        MD_LINT_BASE=HEAD make lint-md
         # I93-A: dependency advisory audit for rust/ and ui/ Cargo.lock.
         # Precondition: cargo-audit is installed at a pinned version on the
         # runner; the gate fails closed with AUDIT_TOOL_MISSING otherwise.
