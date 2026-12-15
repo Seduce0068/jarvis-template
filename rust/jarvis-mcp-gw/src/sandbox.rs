@@ -690,6 +690,9 @@ fn is_public_ip(ip: &std::net::IpAddr) -> bool {
         if a == 203 && b == 0 && c == 113 {
             return false;
         }
+        if a == 198 && b == 51 && c == 100 {
+            return false;
+        }
         true
     }
 
@@ -712,6 +715,15 @@ fn is_public_ip(ip: &std::net::IpAddr) -> bool {
             if s[0] == 0x2001 && s[1] == 0x0db8 {
                 return false;
             } // documentation
+            if s[0] & 0xff00 == 0xff00 {
+                return false;
+            } // multicast ff00::/8
+            if s[0] & 0xffc0 == 0xfec0 {
+                return false;
+            } // site-local fec0::/10 (deprecated)
+            if s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0 {
+                return false;
+            } // discard-only 100::/64
             if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0xffff {
                 return false;
             }
@@ -912,9 +924,13 @@ mod tests {
             "192.88.99.1",
             "198.18.0.1",
             "240.0.0.1",
+            "198.51.100.1",
             "::1",
             "fc00::1",
             "fe80::1",
+            "ff02::1",
+            "fec0::1",
+            "100::1",
         ] {
             assert!(
                 !is_public_ip(&ip.parse::<IpAddr>().unwrap()),
