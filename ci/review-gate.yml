@@ -20,6 +20,10 @@
 # APPROVE; UNKNOWN is blocked from Stage 3 and auto-merge. No new permissions,
 # credentials, or wiring changes (P2-2 unchanged).
 # See docs/integration/remaining-tasks.md for current status and decisions.
+# 配線時の必須変更（テンプレート利用者向け）:
+# - gh pr comment / gh pr merge を含むため permissions へ pull-requests: write が必要
+# - auto-merge ジョブは read-only 方針と矛盾するため、配線前に削除/無効化するか ADR で確定する
+# - actions/* はコミット SHA へ固定する（本参照実装では未適用のものがある）
 name: JARVIS Review Flow
 
 on:
