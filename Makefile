@@ -35,7 +35,7 @@ help: ## ヘルプ表示
 # インストール／キャッシュ上の解決版は 0.36.0）。
 # 補足: ローカルの `make ci-local` / `make safety-test` は test-rust-scripts 経由で
 # rust-script --test を実行する（backup/deploy/restore/bootstrap・1 件でも失敗すれば非ゼロ）。
-# 一方 CI ランナーには rust-script が未導入で本体バージョンの pin も未確定のため、
+# 一方 CI ランナーへの rust-script 導入は ci.yml / review-gate.yml のピン留めステップで行うで本体バージョンの pin も未確定のため、
 # ci.yml の extra_gates には追加しない（スコープ外）。
 # bootstrap は取得した OpenCode インストーラの SHA-256 を検証するため `sha2` を
 # 直接依存に持つ。rust-script は lock を使わないため、`=0.10.9` の exact 要件で
