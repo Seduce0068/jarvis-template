@@ -1,0 +1,83 @@
+[package]
+name = "jarvis-context"
+version = { workspace = true }
+rust-version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "JARVIS Context Builder: Memory search, PII redaction, prompt assembly"
+
+[dependencies]
+# Workspace
+tokio = { workspace = true, features = ["full", "tracing"] }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+opentelemetry = { workspace = true }
+opentelemetry-otlp = { workspace = true }
+opentelemetry_sdk = { workspace = true }
+tracing-opentelemetry = { workspace = true }
+metrics = { workspace = true }
+figment = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+
+# Database
+sqlx = { workspace = true }
+deadpool-postgres = { workspace = true }
+tokio-postgres = { workspace = true }
+
+# Vector DB
+qdrant-client = { workspace = true }
+
+# HTTP client (embedding endpoint)
+reqwest = { workspace = true }
+
+# PII detection
+regex = "1.13"
+toml = "0.8"
+
+# Secrets
+
+# gRPC
+tonic = { workspace = true }
+prost = { workspace = true }
+tonic-prost = { workspace = true }
+
+# Core types
+jarvis-core = { path = "../jarvis-core", features = ["http"] }
+
+# HTTP
+axum = { workspace = true }
+# tower-http は参照0のため削除。CORS / trace / limit ミドルウェアを追加するなら再宣言。
+
+# Metrics
+metrics-exporter-prometheus = { workspace = true }
+
+# Logging
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+# `oneshot` for axum Router tests; already present transitively via axum 0.7.
+tower = { version = "0.5", features = ["util"] }
+# mockall / proptest は参照0のため削除（workspace 宣言も削除）。
+# 再導入時は workspace と同時に宣言する。
+testcontainers = { workspace = true }
+
+[[bin]]
+name = "jarvis-context"
+path = "src/main.rs"
+
+[lib]
+name = "jarvis_context"
+path = "src/lib.rs"
+
+[build-dependencies]
+tonic-prost-build = { workspace = true }
+
+[lints]
+workspace = true

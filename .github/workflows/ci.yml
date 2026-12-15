@@ -1,0 +1,144 @@
+# 個人リポジトリ共通の再利用可能ワークフロー
+# （Seduce0068/workflows の rust-gates.yml）へ委譲する。Rust ワーク
+# スペースは rust/ 配下にあるため working_directory で指定する。
+# protoc（prost-build）と rustls/ring 用に apt パッケージを導入する。
+# native-tls / openssl-sys は両ロックファイルに不在のため libssl-dev は不要。
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    # I84-A: 共通指示 §5 により参照はタグ `v1` にピン留めする（互換更新はタグの
+    # 付け替え、破壊的変更は v2 を切る方針）。タグ自体は可変なので、監査用に
+    # 現行の解決先をここへ記録する。
+    # 2026-12-15 確認: refs/tags/v1 -> 9be8bfed02b5ade14b7bb10718da4fd84c06b1de
+    #   (Seduce0068/workflows, commit "fix(rust-gates): split apt_packages on
+    #   whitespace, tabs, and newlines (#6)", 2026-12-13)。旧 v1 は 9d1277e
+    #   (同PR head・tree同一) / e2da74e (2026-12-10) /
+    #   be00108 (v1-pre-move-20261210 タグとして退避)
+    # 再確認: `bash ci/scripts/check-workflow-pins.sh`（make check-workflow-pins、
+    # make ci-local、および下記 extra_gates）が直近コメントの記録 SHA と
+    # GitHub API の現行 SHA を照合し、タグの付け替えを fail-closed で検知する。
+    # オフライン時は未検証警告のみ。タグを付け替える場合は上の記録 SHA も
+    # 同じコミットで更新すること。
+    # §5 の方針に従い `uses:` 自体は SHA 固定にせず v1 タグを維持する。
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@v1
+    with:
+      # aws-lc-sys（rustls の aws-lc-rs バックエンドが依存）のビルドに cmake が必要。
+      # shellcheck は ci/scripts/check-shell.sh extra_gate で使用する。
+      apt_packages: |
+        cmake
+        protobuf-compiler
+        gcc-aarch64-linux-gnu
+        pkg-config
+        shellcheck
+        libfontconfig-dev
+        libfreetype-dev
+        libxkbcommon-dev
+        libxkbcommon-x11-dev
+        libwayland-dev
+        libx11-xcb-dev
+      working_directory: rust
+      # Global policy: unsafe blocks/functions are forbidden unless explicitly
+      # justified with a documented SAFETY comment (common AGENTS.md §15).
+      # I68-B: add -D warnings so CI clippy treats all warnings as errors,
+      # matching `make ci-local` (clippy step) and the documented lint command.
+      clippy_args: -D warnings -D clippy::undocumented_unsafe_blocks
+      # I68-B: check/test `--locked` is decided inside the shared
+      # rust-gates.yml@v1 workflow; its input API is not confirmed here
+      # (todo.md「外部事実のため未確認」). No caller-side flag is set to avoid
+      # guessing an unsupported input. Locally `make ci-local` already pins
+      # `--locked` for cargo check/test in `make ci-local`. Recorded as-is.
+      # aarch64 cross-build (matches rust/scripts/deploy.rs) and the
+      # Docker-backed testcontainers integration test.
+      # I91-B: 共有 rust-gates.yml@v1 内部の check/test が `--locked` を付けるかは
+      # 担当外のため、呼び出し側 extra_gates の下記 2 コマンドで `--locked` を明示
+      # 固定し、Cargo.lock の暗黙更新を防ぐ（共通 workflow 側の挙動には依存しない）。
+      extra_gates: |
+        sudo dpkg --add-architecture arm64
+        # Keep amd64 on the Azure mirror; arm64 packages live on Ubuntu Ports.
+        sudo sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources
+        sudo tee /etc/apt/sources.list.d/ubuntu-ports.sources >/dev/null <<'EOF'
+        Types: deb
+        URIs: http://ports.ubuntu.com/ubuntu-ports/
+        Suites: noble noble-updates noble-backports noble-security
+        Components: main restricted universe multiverse
+        Architectures: arm64
+        Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+        EOF
+        sudo apt-get update
+        # libssl-dev:arm64 は不要（openssl-sys 不在、aws-lc-sys は自己完結型）。
+        sudo apt-get install -y libc6-dev-arm64-cross
+        rustup target add aarch64-unknown-linux-gnu
+        export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+        export PKG_CONFIG_ALLOW_CROSS=1
+        export PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig
+        cargo check --workspace --locked --target aarch64-unknown-linux-gnu
+
+        # The host build must not inherit the arm64 pkg-config path.
+        unset PKG_CONFIG_PATH PKG_CONFIG_ALLOW_CROSS CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER
+        cargo test -p jarvis-context --locked -- --ignored
+
+        # P1-8 / P2-3: repo-local regression scripts and the standalone GPUI
+        # crate are not covered by the shared rust-gates workspace job.
+        # The shared workflow runs extra_gates with working_directory: rust,
+        # so step back to the repository root before using the Makefile and
+        # repo-relative script paths.
+        cd ..
+        make check-shell
+        make check-workflow-pins
+        make check-toml
+        # R4/R5: markdownlint incremental gate. A clean checkout has an empty
+        # `git diff HEAD`, so pass an explicit base. Fetch it first; if the
+        # fetch fails, lint-md.sh's base validation fails closed (the `|| true`
+        # only avoids aborting the shell here, it does not let the gate pass).
+        # push-to-master may be a no-op (already checked on the PR); baseline
+        # 456 issues stay excluded until P3-4 is resolved.
+        MD_LINT_BASE=HEAD make lint-md
+        # I93-A: dependency advisory audit for rust/ and ui/ Cargo.lock.
+        # Precondition: cargo-audit is installed at a pinned version on the
+        # runner; the gate fails closed with AUDIT_TOOL_MISSING otherwise.
+        # The scan itself always uses --no-fetch; CI opts into refreshing the
+        # advisory DB first (network READ only). A failed fetch or any advisory
+        # finding fails closed; no repository data is transmitted.
+        # I94-A: install cargo-audit here, BEFORE the audit gate runs. The shared
+        # rust-gates.yml@v1 lives in a separate repository (Seduce0068/workflows)
+        # and is intentionally left unchanged. Common guidance §5 ("consider the
+        # shared side first") was evaluated; because that side is outside this
+        # repository's scope, the caller-side extra_gates is the chosen fix.
+        # Version comes from the Makefile's CARGO_AUDIT_VERSION (single source
+        # of truth; locally measured via `cargo audit --version`). Advisory
+        # parsing and gate results stay reproducible; --locked freezes the
+        # installer's transitive dependencies. The version probe makes this
+        # idempotent on reused runners: skip when the exact pinned version is
+        # already present, otherwise install it.
+        AUDIT_VERSION="$(make -s print-cargo-audit-version)"
+        AUDIT_REGEX="$(printf '%s' "$AUDIT_VERSION" | sed 's/\./\\./g')"
+        if ! cargo audit --version 2>/dev/null | grep -Eq "${AUDIT_REGEX}([^0-9]|$)"; then
+          cargo install cargo-audit --version "$AUDIT_VERSION" --locked
+        fi
+        make secret-scan
+        # safety-test は test-rust-scripts 経由で rust-script を呼ぶため、Makefile と同じ
+        # 固定バージョン 0.36.0 を未導入時のみ --locked で導入する。
+        if ! rust-script --version 2>/dev/null | grep -Eq '0\.36\.0([^0-9]|$)'; then
+          cargo install rust-script --version 0.36.0 --locked
+        fi
+        # DEPENDENCY_AUDIT_FETCH=1 は safety-test 内の check-dependency-audit.sh へ
+        # 透伝され、advisory DB を refresh してから両 lock を走査する。
+        # test-restore-local も safety-test に含まれるため個別呼び出しは不要（重複回避）。
+        DEPENDENCY_AUDIT_FETCH=1 make safety-test
+        bash ci/scripts/test-review-run.sh
+        make ui-test

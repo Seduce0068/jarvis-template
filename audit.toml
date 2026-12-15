@@ -1,0 +1,49 @@
+# I93-A: cargo-audit configuration (repo root).
+#
+# NOT auto-discovered: cargo-audit 0.23 does not read audit.toml from the CWD.
+# The gate (ci/scripts/check-dependency-audit.sh) extracts the RUSTSEC IDs from
+# [advisories].ignore below and passes each one explicitly as `--ignore` to
+# every `cargo audit --no-fetch --file <lock>` scan, so every suppression here
+# is explicit and version-controlled. No values, tokens, or host-specific
+# paths are stored.
+#
+# 監査範囲の注記:
+#   本 gate（ci/scripts/check-dependency-audit.sh）が cargo audit するのは
+#   rust/Cargo.lock と ui/Cargo.lock のみである。rust-script の各 .rs 先頭
+#   `/// ```cargo` メタブロックで宣言される直接依存はこれら lock に載らず、
+#   本監査の対象外である。その exact pin 方針はルート Makefile（I84-A /
+#   I85-C）に記録済みであり、ここでは値や秘密情報を記載しない。
+#
+# 2026-12-04 再評価（ignore 31 件を全件見直し）:
+#   全 31 件を ignore から削除した。脆弱性 29 件は依存更新で解消し、残る 2 件は
+#   ignore 自体が不要と判断した。
+#     - RUSTSEC-2026-0249 (smartstring): advisory が 2026-12-03 に withdrawn。
+#     - RUSTSEC-2025-0134 (rustls-pemfile): unmaintained 警告のみで、gate は
+#       vulnerability 以外で失敗しない。該当依存も rustls 0.23 系へ更新済み。
+#   解消に用いた主な更新:
+#     - hickory 0.25 系: testcontainers 0.28（bollard 0.21）で reqwest 0.12 の
+#       hickory-dns 経路が消え、17 件が lock から除去。
+#     - rustls 0.22 / rustls-webpki 0.102 / rustls-pemfile:
+#       tokio-tungstenite 0.30 と testcontainers 0.28 で 0.23 系へ統一。
+#     - rsa 0.9 / libsqlite3-sys 0.30: sqlx 0.9.1（rsa 0.10、
+#       libsqlite3-sys 0.40）へ更新。
+#     - rmcp 0.3: rmcp 3.12.1 と reqwest 0.13 へ更新（DNS rebinding と
+#       無制限バッファの 2 件を解消）。
+#     - webpki-root-certs 1.0.9: 1.0.12 へ更新。
+#   再評価時点の残件は vulnerability 0 件（rust/Cargo.lock）。
+#
+# 一時 ignore の追加ルール:
+#   - 対象 vulnerability の RUSTSEC ID は `cargo audit --json` の実測出力から
+#     転記する（推測しない）。
+#   - 各エントリに理由・影響・解除条件をコメントで添える。
+#   - ファイル内に `# 再評価日: <RFC3339>` を 1 行だけ置く。gate は ignore が
+#     1 件以上あるときだけこの日付を検証し、欠落・不正・期限超過を
+#     fail-closed にする（ignore が空なら日付は不要）。
+#   - 期限までに解除条件を満たすか、継続理由を更新する。根拠の無い ignore は
+#     削除する。
+[advisories]
+ignore = []
+
+# unmaintained / unsound / notice は情報警告として扱い、既定では終了コードを
+# 変えない（--deny を付けない）。ui 側の allowed warnings はこの方針で許容する。
+# セキュリティ上の脆弱性（vulnerability）は引き続き fail-closed で拒否する。

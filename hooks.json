@@ -1,0 +1,97 @@
+{
+  "hooks": {
+    "pre-task": [
+      {
+        "matcher": "review|レビュー|コードレビュー|PRレビュー",
+        "command": "skill cross-review",
+        "description": "レビュー依頼時にセキュリティレビュー起動（未定義 subagent を cross-review スキルへ置換）"
+      },
+      {
+        "matcher": "アーキテクチャ|設計|責務|依存方向|拡張性",
+        "command": "skill cross-review",
+        "description": "アーキテクチャ観点のレビュー起動（未定義 subagent を cross-review スキルへ置換）"
+      },
+      {
+        "matcher": "運用|観測性|エラーハンドリング|ロールバック|マイグレーション",
+        "command": "skill cross-review",
+        "description": "運用観点のレビュー起動（未定義 subagent を cross-review スキルへ置換）"
+      },
+      {
+        "matcher": "クロスレビュー|多視点|統合レポート",
+        "command": "skill cross-review",
+        "description": "クロスレビュースキル適用"
+      },
+      {
+        "matcher": "技術選定|フレームワーク選定|ライブラリ比較|ADR",
+        "command": "skill tech-selection",
+        "description": "技術選定スキル適用"
+      },
+      {
+        "matcher": "AI選定|モデル選定|ベクトルDB|RAG|推論エンジン",
+        "command": "skill ai-selection",
+        "description": "AI技術選定スキル適用"
+      },
+      {
+        "matcher": "ドキュメント生成|ADR|RFC|Runbook|仕様書|設計書",
+        "command": "skill doc-create",
+        "description": "ドキュメント生成スキル適用"
+      },
+      {
+        "matcher": "テスト仕様|TDD|BDD|Property-based|テスト設計",
+        "command": "skill test-spec",
+        "description": "テスト仕様スキル適用"
+      },
+      {
+        "matcher": "ユーザースクリプト|Violentmonkey|メタデータ検証|@match|@grant",
+        "command": "skill userscript-validator",
+        "description": "ユーザースクリプト検証スキル適用"
+      }
+    ],
+    "post-edit": [
+      {
+        "matcher": "**/*.ts",
+        "command": "skill test-spec",
+        "description": "TypeScript編集後にテスト仕様確認"
+      },
+      {
+        "matcher": "rust/**/*.rs",
+        "command": "shell cd rust && cargo fmt --all -- --check && cargo clippy --all-targets --locked -- -D warnings",
+        "description": "Rust編集後にフォーマット・リントチェック"
+      },
+      {
+        "matcher": "ui/**/*.rs",
+        "command": "shell cd ui && cargo fmt -- --check && cargo clippy --all-targets --locked -- -D warnings",
+        "description": "Rust編集後にフォーマット・リントチェック"
+      },
+      {
+        "matcher": "**/*.md",
+        "command": "shell npx --yes markdownlint-cli@$(make -s print-markdownlint-version) --fix {file}",
+        "description": "Markdown編集後にlint自動修正（編集したファイルのみ。版は Makefile の MARKDOWNLINT_VERSION を print-markdownlint-version 経由で参照。パッケージは CLI を提供する markdownlint-cli）"
+      }
+    ],
+    "post-write": [
+      {
+        "matcher": ".cursor/rules/*.mdc",
+        "command": "echo 'Rule created: {file}'",
+        "description": "ルール作成通知"
+      },
+      {
+        "matcher": ".cursor/skills/**/SKILL.md",
+        "command": "echo 'Skill created: {file}'",
+        "description": "スキル作成通知"
+      }
+    ],
+    "pre-commit": [
+      {
+        "matcher": "*",
+        "command": "shell make secret-scan",
+        "description": "コミット前シークレットスキャン（値は出力しない ci/scripts/secret_scan.py。|| true を付けず失敗時にコミットをブロック。CI の extra_gates にも make secret-scan を併設 = pre-commit 主軸 / CI 併設の二段構成。ただし CI では check-evidence / safety-test / ui-test が後続するため最終ゲートではない。git hook の実インストールは行わず設定ファイルのみ）"
+      },
+      {
+        "matcher": "*",
+        "command": "shell MD_LINT_MODE=staged bash ci/scripts/lint-md.sh",
+        "description": "コミット前Markdownチェック（R5: ステージ済み＋untracked の *.md のみを fail-closed で検査。出力はファイル名とルール ID のみ。但し書き: docs/ に MD013 等の baseline 456 issues（todo.md P3-4）が残存するため、既存違反行を触るとコミットがブロックされる。baseline 全解消後に --all を常設ゲートへ昇格する。版は Makefile の MARKDOWNLINT_VERSION=0.50.1 と同期）"
+      }
+    ]
+  }
+}

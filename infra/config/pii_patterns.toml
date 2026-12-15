@@ -1,0 +1,60 @@
+# JARVIS PII Detection Patterns
+# Used by jarvis-context PiiFilter
+#
+# Schema must match `PiiConfig` in rust/jarvis-context/src/pii.rs:
+# top-level `enabled` / `redact_replacement` plus a `[patterns]` table.
+# A TOML table header owns every later key, so the two top-level keys
+# stay above `[patterns]`.
+
+# Enable PII filtering
+enabled = true
+
+# Redaction replacement. Inserted literally (regex::NoExpand): "$0"/"$1" are
+# NOT capture references, so do not use them here expecting expansion.
+redact_replacement = "[REDACTED]"
+
+[patterns]
+# Email addresses
+email = "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}"
+
+# Japanese phone numbers
+phone_jp = "0\\d{1,4}-\\d{1,4}-\\d{4}"
+
+# Credit card numbers (basic pattern)
+credit_card = "\\b\\d{4}[-\\s]?\\d{4}[-\\s]?\\d{4}[-\\s]?\\d{4}\\b"
+
+# API keys, secrets, tokens, passwords (key=value patterns)
+api_key = "(?i)(api[_-]?key|secret|token|password|access[_-]?key|client[_-]?secret)\\s*[:=]\\s*[\"']?([a-zA-Z0-9_\\-]{20,})[\"']?"
+
+# IPv4 addresses
+ipv4 = "\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b"
+
+# UUIDs
+uuid = "\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b"
+
+# AWS keys
+aws_access_key = "AKIA[0-9A-Z]{16}"
+aws_secret_key = "[0-9a-zA-Z/+]{40}"
+
+# GitHub tokens
+github_token = "gh[ps]_[0-9a-zA-Z]{36}"
+
+# Slack tokens
+slack_token = "xox[baprs]-[0-9a-zA-Z]{10,48}"
+
+# Generic bearer tokens
+bearer_token = "(?i)bearer\\s+[a-zA-Z0-9_\\-]{20,}"
+
+# Private keys (PEM). Redact the whole block, not just the header line.
+# `(?s)` makes `.` cross newlines and `.*?` stops at the first matching END
+# line. The `$` alternative is the fail-closed fallback for a truncated block
+# whose END line is missing or cut off mid-line: the base64 body is still
+# consumed to the end of the text. Do not shorten this to a header-only
+# pattern; the key material would survive verbatim.
+private_key = "(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)"
+
+# Database connection strings
+db_connection = "(?i)(postgres|mysql|mongodb)://[^\\s]+"
+
+# JWT tokens
+jwt = "eyJ[a-zA-Z0-9_-]+\\.[a-zA-Z0-9_-]+\\.[a-zA-Z0-9_-]+"
