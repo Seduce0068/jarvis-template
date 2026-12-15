@@ -46,12 +46,6 @@ jarvis/
 │   ├── jarvis-mcp-gw/            # MCP Gateway (Allowlist, Sandbox)
 │   ├── jarvis-event/             # Event Normalizer (HA, Android, Webhooks)
 │   └── jarvis-context/           # Context Builder (PostgreSQL, Qdrant, PII)
-├── infra/                        # Infrastructure (local systemd)
-│   ├── systemd/                  # Systemd service units (現行の実行基盤)
-│   ├── scripts/                  # デプロイ・検証・互換ランチャー
-│   ├── config/                   # Config templates (pii_patterns, mcp_allowlist, policies)
-│   ├── opentofu/                 # 未使用レガシー（OCI IaC / cloud-init, ADR-0004）
-│   └── grafana/                  # Grafana dashboards
 ├── ui/                           # GPUI approval console (standalone crate)
 │   ├── Cargo.toml                # gpui-pre / gpui-pre-platform / ureq
 │   └── src/                      # approvals.rs, policy_client.rs, main.rs
@@ -89,20 +83,10 @@ cargo check --workspace --locked
 ### Infrastructure (local systemd; OCI unused)
 
 OCI is not used ([ADR-0004](adr/0004-local-only-no-oci.md)). Services run as
-systemd units on the local Kubuntu desktop; `infra/opentofu/` and its
-cloud-init are frozen legacy. Install/update a unit and restart it locally:
-
-```bash
-# Install/update a unit (root required)
-sudo install -o root -g root -m 0644 infra/systemd/jarvis-mcp-gw.service \
-  /etc/systemd/system/jarvis-mcp-gw.service
-sudo systemctl daemon-reload
-sudo systemctl restart jarvis-mcp-gw
-
-# Safe jarvis-mcp-gw deploy (dry-run by default; --apply needs root)
-bash infra/scripts/deploy-mcp-gw-safe.sh
-sudo bash infra/scripts/deploy-mcp-gw-safe.sh --apply
-```
+systemd units on the local host. 本テンプレートには infra/（systemd unit・
+デプロイスクリプト）は含まれません。利用者は自分の環境に合わせて用意してください。
+なお `infra/config/` 配下のポリシー・許可リスト・PII パターンは、ビルド時に
+参照されるため本テンプレートに含まれています。
 
 ### CI/CD
 
@@ -130,17 +114,14 @@ bash ci/scripts/review-run.sh "/review-flow metrics --days 30 --json"
 ### Operational Scripts
 
 ```bash
-# Deploy/verify jarvis-mcp-gw locally (dry-run by default; --apply needs root)
-bash infra/scripts/deploy-mcp-gw-safe.sh
-sudo bash infra/scripts/deploy-mcp-gw-safe.sh --apply
-bash infra/scripts/check-deploy-drift.sh
+# Deploy/verify: 本テンプレートにはデプロイスクリプトは含まれません。
+# 自分の環境に合わせて用意してください（例: systemd unit の配置と再起動）。
 
 # View logs
 sudo journalctl -u jarvis-policy -u jarvis-mcp-gw -u jarvis-event -u jarvis-context -f
 
 # Backup: ローカル専用バックアップ（ADR-0004, BK-1/BK-2）。
-# bash infra/scripts/backup-local.sh --apply   # postgres ユーザーで実行
-# make install-backup-timer                     # 導入は dry-run が既定
+# バックアップ手順は自分の環境に合わせて用意してください。
 ```
 
 ## Key Commands
@@ -151,8 +132,6 @@ sudo journalctl -u jarvis-policy -u jarvis-mcp-gw -u jarvis-event -u jarvis-cont
 | Run tests | `cd rust && cargo test --workspace --locked` |
 | Lint | `cd rust && cargo clippy --all-targets --locked -- -D warnings -D clippy::undocumented_unsafe_blocks` |
 | Format check | `cd rust && cargo fmt --all --check` |
-| Deploy jarvis-mcp-gw | `bash infra/scripts/deploy-mcp-gw-safe.sh`（適用は `sudo ... --apply`） |
-| Deploy drift check | `bash infra/scripts/check-deploy-drift.sh` |
 | Run gate-check | `bash ci/scripts/review-run.sh "/review-flow gate-check <pr>" --json` |
 | Run cross-review | `bash ci/scripts/review-run.sh "/cross-review"` |
 | Build/run approval UI | `make ui-build` / `make ui-run`（詳細は [ui/README.md](ui/README.md)） |
