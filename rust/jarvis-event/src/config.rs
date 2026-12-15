@@ -5,6 +5,7 @@ use figment::{
     Figment,
     providers::{Env, Format, Toml},
 };
+pub(crate) use jarvis_core::constant_time_eq;
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
 
@@ -262,28 +263,8 @@ fn reset_opencode_url_for_test() {
     *snapshot = OnceLock::new();
 }
 
-/// Compare two token byte strings without an early exit on the first mismatch.
-///
-/// The loop covers the longer input and pads the shorter one, so neither a
-/// content mismatch nor a length mismatch short-circuits. Shared by the HTTP
-/// middleware, the gRPC service and the 8085 webhook signature check; no extra
-/// crate and no `unsafe` is needed.
-pub(crate) fn constant_time_eq(a: &str, b: &str) -> bool {
-    let a = a.as_bytes();
-    let b = b.as_bytes();
-    let max = a.len().max(b.len());
-    let mut diff = a.len() ^ b.len();
-    for (x, y) in a
-        .iter()
-        .map(Some)
-        .chain(std::iter::repeat(None))
-        .zip(b.iter().map(Some).chain(std::iter::repeat(None)))
-        .take(max)
-    {
-        diff |= (x.copied().unwrap_or(0) ^ y.copied().unwrap_or(0)) as usize;
-    }
-    diff == 0
-}
+// constant_time_eq is imported from jarvis_core (shared primitive);
+// do not fork a private copy here.
 
 /// Authorize a presented token against the configured value.
 ///
