@@ -1,0 +1,135 @@
+# JARVIS MCP Allowlist Configuration
+# Tools allowed to be executed via MCP Gateway
+#
+# NOTE: top-level keys must come before the first [[tools]] header - in TOML
+# any key placed after a table header belongs to that table, which would make
+# the configuration fail to parse.
+#
+# NOTE: the clamp to 1_000..=15_000 applies ONLY to the web.fetch native
+# handler (`native_web_fetch` in sandbox.rs); a value above 15000 has no effect
+# on that route, so web.fetch stays at 15000. Other execution routes use the
+# raw timeout_ms value with no clamp: `execute_tool`'s generic upstream path
+# in gateway.rs (github.create_pr / web.search / shell.execute). Those are kept
+# at 30000 so legitimate long-running calls are not cut off. Line numbers are
+# intentionally omitted to avoid drifting when the implementation moves.
+
+# Principals allowed to use MCP Gateway
+principals = ["jarvis", "opencode", "user"]
+
+[[tools]]
+name = "filesystem.read"
+description = "Read files from workspace"
+allowed_principals = ["jarvis", "opencode", "user"]
+max_args_size = 1048576
+timeout_ms = 5000
+requires_approval = false
+
+[[tools]]
+name = "filesystem.write"
+description = "Write files to workspace"
+allowed_principals = ["jarvis", "opencode", "user"]
+max_args_size = 1048576
+timeout_ms = 5000
+requires_approval = true
+
+[[tools]]
+name = "filesystem.list"
+description = "List directory contents"
+allowed_principals = ["jarvis", "opencode", "user"]
+max_args_size = 1048576
+timeout_ms = 3000
+requires_approval = false
+
+[[tools]]
+name = "shell.execute"
+description = "Execute shell commands"
+allowed_principals = ["jarvis", "opencode"]
+max_args_size = 1048576
+timeout_ms = 30000
+requires_approval = true
+
+[[tools]]
+name = "git.status"
+description = "Get git repository status"
+allowed_principals = ["jarvis", "opencode", "user"]
+max_args_size = 1048576
+timeout_ms = 5000
+requires_approval = false
+
+[[tools]]
+name = "git.diff"
+description = "Show git diff"
+allowed_principals = ["jarvis", "opencode", "user"]
+max_args_size = 1048576
+timeout_ms = 5000
+requires_approval = false
+
+[[tools]]
+name = "git.commit"
+description = "Create git commit"
+allowed_principals = ["jarvis", "opencode", "user"]
+max_args_size = 1048576
+timeout_ms = 10000
+requires_approval = true
+
+[[tools]]
+name = "github.create_pr"
+description = "Create GitHub pull request"
+allowed_principals = ["jarvis", "opencode"]
+max_args_size = 1048576
+timeout_ms = 30000
+requires_approval = true
+
+[[tools]]
+name = "homeassistant.get_state"
+description = "Get Home Assistant entity state"
+allowed_principals = ["jarvis", "opencode"]
+max_args_size = 1048576
+timeout_ms = 5000
+# ネイティブハンドラ未実装のため承認必須。
+# 現行は MCP-1 承認フロー実装済み: tools/list に表示され、呼び出しは人間承認を待つ。
+requires_approval = true
+
+[[tools]]
+name = "homeassistant.call_service"
+description = "Call Home Assistant service"
+allowed_principals = ["jarvis"]
+max_args_size = 1048576
+timeout_ms = 10000
+requires_approval = true
+
+[[tools]]
+name = "android.get_device_info"
+description = "Get Android device info via MCP"
+allowed_principals = ["jarvis"]
+max_args_size = 1048576
+timeout_ms = 10000
+# ネイティブハンドラ未実装のため承認必須。
+# 現行は MCP-1 承認フロー実装済み: tools/list に表示され、呼び出しは人間承認を待つ。
+requires_approval = true
+
+[[tools]]
+name = "android.send_notification"
+description = "Send notification to Android device"
+allowed_principals = ["jarvis"]
+max_args_size = 1048576
+timeout_ms = 5000
+requires_approval = true
+
+[[tools]]
+name = "web.search"
+description = "Search the web"
+allowed_principals = ["jarvis", "opencode"]
+max_args_size = 1048576
+timeout_ms = 30000
+# ネイティブハンドラ未実装のため承認必須。
+# 現行は MCP-1 承認フロー実装済み: tools/list に表示され、呼び出しは人間承認を待つ。
+requires_approval = true
+
+[[tools]]
+name = "web.fetch"
+description = "Fetch web page content"
+allowed_principals = ["jarvis", "opencode"]
+max_args_size = 5242880
+timeout_ms = 15000
+requires_approval = true

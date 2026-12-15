@@ -1,0 +1,20 @@
+title = "betterleaks config for jarvis (template sync gate)"
+
+# Rust テストフィクスチャのダミー接続文字列（実値ではない）を抑制する。
+# パスは rust/jarvis-*/src 配下に限定し、ダミー明示の形状のみ許可する。
+# 本リポの CI ゲートは ci/scripts/secret_scan.py を使用し、このファイルは
+# テンプレート同期検証（public-sync の betterleaks dir --config）専用。
+filter = '''
+filter.matchesAny(attributes["path"], [
+  `(?:^|/)rust/jarvis-[^/]+/src/`,
+]) && filter.containsAny(finding["match"], [
+  `do-not-log`,
+  `probe-secret`,
+  `svc:pw@`,
+  `s3cr3t`,
+  `user:token@`,
+])
+'''
+
+[extend]
+useDefault = true

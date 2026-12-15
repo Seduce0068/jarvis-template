@@ -1,0 +1,346 @@
+# I85-A: これは .github/workflows/ に配線されていない reference 実装である。
+# auto-merge を含むため、配線には credentials とポリシーの決定が必要（未配線）。
+# 全ステージの actions/checkout をフル SHA へ固定した（各 step のコメント参照）。
+#   配線時も同じピン留め方針（フル SHA + バージョン併記）を維持すること。
+#   更新時は refs/tags/v4 の解決 SHA を再確認し、コメントも更新する。
+#
+# CI-1: still not wired into .github/workflows/ (manual/reference pipeline).
+# CI-2: runtime-agnostic adapter in ci/scripts/review-run.sh (JARVIS_REVIEW_RUNNER,
+#       default `opencode`). Credentials/runner provisioning remains a decision.
+# 2026-11-16: fixed invalid gh commands, missing job outputs/install, npm cache.
+# 2026-11-18 (reference pipeline audit): removed unused `checks: write` and
+# added PR-scoped concurrency. The remaining findings (auto-merge permissions,
+# unpinned OpenCode install, auth/credential path) still require a decision.
+# 2026-11-19 (I13-E): every stage now checks out the PR head ref derived from
+# `github.event.pull_request.number` / workflow_dispatch `pr_number`, instead
+# of the default branch, so gate-check reviews the PR itself. Still unwired;
+# auto-merge, credentials and permissions stay undecided (P2-2).
+# 2026-11-19 (I21-A): cross-review signal parsing is now fail-closed. A missing,
+# empty, or erroring signal yields verdict=UNKNOWN instead of falling back to
+# APPROVE; UNKNOWN is blocked from Stage 3 and auto-merge. No new permissions,
+# credentials, or wiring changes (P2-2 unchanged).
+# See docs/integration/remaining-tasks.md for current status and decisions.
+name: JARVIS Review Flow
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "PR number to run gate-check on"
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+  # C93-R2-02: unified to fully read-only. This is an unwired reference
+  # pipeline; comment/merge writes are intentionally not granted.
+  # `checks: write` was never used by any step; removed per CI-1 audit.
+
+# Cancel superseded runs for the same PR (the wired safe workflow already
+# does this). workflow_dispatch uses the run id as a stable fallback key.
+concurrency:
+  group: review-gate-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # CI-2: swap the agent runtime without editing job definitions.
+  JARVIS_REVIEW_RUNNER: ${{ vars.JARVIS_REVIEW_RUNNER || 'opencode' }}
+  OPENCODE_CLI_CONFIG_CONTENT: '{"session":{"permissions":"autoaccept"}}'
+
+jobs:
+  # Stage 1: Automated Gates (must pass)
+  gate-check:
+    name: Stage 1 - Automated Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      passed: ${{ steps.gate.outputs.passed }}
+      summary: ${{ steps.gate.outputs.summary }}
+    steps:
+      - name: Checkout
+        # I85-A: 可変タグ @v4 をフル SHA へ固定し、バージョンをコメント併記する。
+        # 11d5960a326750d5838078e36cf38b85af677262 = actions/checkout v4
+        #   (refs/tags/v4 を 2026-11-20 に解決, commit
+        #   "backport fixes to releases-v4 (#2524)", 2026-07-16)
+        # 更新時は refs/tags/v4 の解決 SHA を再確認し、このコメントも更新する。
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Review the PR, not the default branch (workflow_dispatch fallback).
+          ref: refs/pull/${{ github.event.pull_request.number || github.event.inputs.pr_number }}/head
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install OpenCode CLI
+        run: |
+          curl -fsSL https://opencode.ai/v2/install | bash
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Install review-flow tools
+        run: |
+          # Install gitleaks, trufflehog, madge, etc.
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/latest/download/gitleaks_linux_x64.tar.gz | tar -xz -C /usr/local/bin
+          curl -fsSL https://github.com/trufflesecurity/trufflehog/releases/latest/download/trufflehog_linux_amd64.tar.gz | tar -xz -C /usr/local/bin
+          npm install -g madge
+
+      - name: Run gate-check
+        id: gate
+        run: |
+          bash ci/scripts/review-run.sh "/review-flow gate-check ${{ github.event.pull_request.number || github.event.inputs.pr_number }}" --json > gate-result.json
+          cat gate-result.json
+          PASSED=$(jq -r '.passed' gate-result.json)
+          SUMMARY=$(jq -c '.summary' gate-result.json)
+          echo "passed=$PASSED" >> $GITHUB_OUTPUT
+          echo "summary=$SUMMARY" >> $GITHUB_OUTPUT
+
+      - name: Upload gate results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-results
+          path: gate-result.json
+          retention-days: 7
+
+      - name: Post gate status
+        if: always() && (github.event.pull_request || github.event.inputs.pr_number)
+        run: |
+          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
+          if [ "${{ steps.gate.outputs.passed }}" = "true" ]; then
+            BODY="Review Gate: all gates passed."
+          else
+            BODY="Review Gate failed: ${{ steps.gate.outputs.summary }}"
+          fi
+          gh pr comment "$PR" --body "$BODY"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Stage 2: Cross Review (security, arch, ops)
+  cross-review:
+    name: Stage 2 - Cross Review
+    needs: gate-check
+    if: needs.gate-check.outputs.passed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      verdict: ${{ steps.review.outputs.verdict }}
+      critical: ${{ steps.review.outputs.critical }}
+      high: ${{ steps.review.outputs.high }}
+      medium: ${{ steps.review.outputs.medium }}
+      low: ${{ steps.review.outputs.low }}
+    steps:
+      - name: Checkout
+        # I85-A: 可変タグ @v4 をフル SHA へ固定し、バージョンをコメント併記する。
+        # 11d5960a326750d5838078e36cf38b85af677262 = actions/checkout v4
+        #   (refs/tags/v4 を 2026-11-20 に解決, commit
+        #   "backport fixes to releases-v4 (#2524)", 2026-07-16)
+        # 更新時は refs/tags/v4 の解決 SHA を再確認し、このコメントも更新する。
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Review the PR, not the default branch (workflow_dispatch fallback).
+          ref: refs/pull/${{ github.event.pull_request.number || github.event.inputs.pr_number }}/head
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install OpenCode CLI
+        run: |
+          curl -fsSL https://opencode.ai/v2/install | bash
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Run cross-review
+        run: |
+          bash ci/scripts/review-run.sh "/cross-review" > cross-review-result.md
+          cat cross-review-result.md
+
+      - name: Parse review results
+        id: review
+        run: |
+          set +e  # handle every failure path explicitly (no implicit fail-open)
+
+          SIGNAL_FILE="cross-review-result.md"
+
+          # Fail-closed: any problem reading the signal yields UNKNOWN and fails
+          # the job; it must never fall back to APPROVE.
+          fail_closed() {
+            echo "::error::$1"
+            echo "verdict=UNKNOWN" >> "$GITHUB_OUTPUT"
+            echo "critical=0" >> "$GITHUB_OUTPUT"
+            echo "high=0" >> "$GITHUB_OUTPUT"
+            echo "medium=0" >> "$GITHUB_OUTPUT"
+            echo "low=0" >> "$GITHUB_OUTPUT"
+            exit 1
+          }
+
+          # A missing or empty signal is not a passing signal.
+          [ -f "$SIGNAL_FILE" ] || fail_closed "Cross-review signal file is missing."
+          [ -s "$SIGNAL_FILE" ] || fail_closed "Cross-review signal file is empty."
+
+          # Count findings by severity. grep exit codes: 0 = matches,
+          # 1 = no match (prints "0"), 2 = real error. Never mask exit 2 with
+          # `|| true`: a real error must fail closed.
+          count_findings() {
+            local pattern="$1" out rc
+            out=$(grep -c -- "$pattern" "$SIGNAL_FILE" 2>/dev/null)
+            rc=$?
+            if [ "$rc" -gt 1 ]; then
+              return 2
+            fi
+            case "$out" in
+              ''|*[!0-9]*) return 2 ;;  # non-numeric count = unreadable signal
+            esac
+            printf '%s\n' "$out"
+          }
+
+          CRITICAL=$(count_findings "Critical") || fail_closed "Failed to count Critical findings."
+          HIGH=$(count_findings "High") || fail_closed "Failed to count High findings."
+          MEDIUM=$(count_findings "Medium") || fail_closed "Failed to count Medium findings."
+          LOW=$(count_findings "Low") || fail_closed "Failed to count Low findings."
+
+          echo "critical=$CRITICAL" >> "$GITHUB_OUTPUT"
+          echo "high=$HIGH" >> "$GITHUB_OUTPUT"
+          echo "medium=$MEDIUM" >> "$GITHUB_OUTPUT"
+          echo "low=$LOW" >> "$GITHUB_OUTPUT"
+
+          # Determine verdict (UNKNOWN is only reachable via fail_closed above).
+          if [ "$CRITICAL" -gt 0 ] || [ "$HIGH" -gt 0 ]; then
+            echo "verdict=REJECT" >> $GITHUB_OUTPUT
+          elif [ "$MEDIUM" -gt 0 ]; then
+            echo "verdict=CONDITIONAL" >> $GITHUB_OUTPUT
+          else
+            echo "verdict=APPROVE" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Upload review results
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-review-results
+          path: cross-review-result.md
+          retention-days: 30
+
+      - name: Post review summary
+        if: github.event.pull_request || github.event.inputs.pr_number
+        run: |
+          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
+          gh pr comment "$PR" --body-file cross-review-result.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fail on REJECT or UNKNOWN verdict
+        if: steps.review.outputs.verdict == 'REJECT' || steps.review.outputs.verdict == 'UNKNOWN'
+        run: |
+          echo "::error::Cross-review verdict is ${{ steps.review.outputs.verdict }}; blocking merge."
+          exit 1
+
+  # Stage 3: Merge Gate (re-run gates before merge)
+  merge-gate:
+    name: Stage 3 - Merge Gate
+    needs: [gate-check, cross-review]
+    if: needs.cross-review.outputs.verdict == 'APPROVE' || needs.cross-review.outputs.verdict == 'CONDITIONAL'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        # I85-A: 可変タグ @v4 をフル SHA へ固定し、バージョンをコメント併記する。
+        # 11d5960a326750d5838078e36cf38b85af677262 = actions/checkout v4
+        #   (refs/tags/v4 を 2026-11-20 に解決, commit
+        #   "backport fixes to releases-v4 (#2524)", 2026-07-16)
+        # 更新時は refs/tags/v4 の解決 SHA を再確認し、このコメントも更新する。
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Review the PR, not the default branch (workflow_dispatch fallback).
+          ref: refs/pull/${{ github.event.pull_request.number || github.event.inputs.pr_number }}/head
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install OpenCode CLI
+        run: |
+          curl -fsSL https://opencode.ai/v2/install | bash
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Re-run gate-check (regression prevention)
+        run: |
+          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
+          bash ci/scripts/review-run.sh "/review-flow gate-check $PR" --json > merge-gate-result.json
+          PASSED=$(jq -r '.passed' merge-gate-result.json)
+          if [ "$PASSED" != "true" ]; then
+            echo "::error::Merge gate failed - regression detected"
+            exit 1
+          fi
+
+  # Auto-merge when all stages pass
+  # C93-R2-02: 未配線 reference のため auto-merge は実行しない。
+  # 参考実装として残すのみで、.github/workflows/ へは配線しないこと。
+  auto-merge:
+    name: Auto Merge
+    needs: [gate-check, cross-review, merge-gate]
+    if: |
+      needs.gate-check.outputs.passed == 'true' &&
+      (needs.cross-review.outputs.verdict == 'APPROVE' || needs.cross-review.outputs.verdict == 'CONDITIONAL') &&
+      needs.merge-gate.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enable auto-merge
+        if: github.event.pull_request || github.event.inputs.pr_number
+        run: |
+          # C93-R2-02: 未配線 reference のため auto-merge は実行しない。
+          # 仮に配線してもトップレベル permissions は read-only
+          # （contents:read / pull-requests:read）であり、contents:write /
+          # pull-requests:write が無いため gh pr merge は権限不足で失敗する。
+          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
+          gh pr merge "$PR" --auto --squash --delete-branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Metrics collection
+  metrics:
+    name: Collect Metrics
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        # I85-A: 可変タグ @v4 をフル SHA へ固定し、バージョンをコメント併記する。
+        # 11d5960a326750d5838078e36cf38b85af677262 = actions/checkout v4
+        #   (refs/tags/v4 を 2026-11-20 に解決, commit
+        #   "backport fixes to releases-v4 (#2524)", 2026-07-16)
+        # 更新時は refs/tags/v4 の解決 SHA を再確認し、このコメントも更新する。
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install OpenCode CLI
+        run: |
+          curl -fsSL https://opencode.ai/v2/install | bash
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Collect review metrics
+        run: |
+          bash ci/scripts/review-run.sh "/review-flow metrics --days 30 --json" > metrics.json
+          cat metrics.json
+
+      - name: Upload metrics
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-metrics
+          path: metrics.json
+          retention-days: 90
