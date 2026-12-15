@@ -311,6 +311,22 @@ async fn main() -> Result<()> {
         info!("approval persistence backend: in-memory (pg_url unset)");
     }
 
+    // Fail closed: non-loopback binds require approval tokens.
+    fn is_loopback_bind(addr: &str) -> bool {
+        let host = addr.rsplit(':').next().unwrap_or(addr);
+        let host = host.trim_matches(|c| c == '[' || c == ']');
+        host == "127.0.0.1" || host == "::1" || host == "localhost"
+    }
+    if (!is_loopback_bind(&config.grpc_addr) || !is_loopback_bind(&config.http_addr))
+        && (config.approval_api_token.is_none() && config.approval_admin_token.is_none())
+    {
+        eprintln!(
+            "error: non-loopback bind requires approval tokens to be configured (grpc_addr={}, http_addr={})",
+            config.grpc_addr, config.http_addr
+        );
+        std::process::exit(1);
+    }
+
     let engine = Arc::new(PolicyEngine::new(config.clone()).await?);
 
     info!(
