@@ -21,7 +21,7 @@ cd rust && cargo test --workspace --locked
 
 | パス | 内容 |
 | --- | --- |
-| `rust/` | Rust サイドカー群（jarvis-policy / jarvis-mcp-gw / jarvis-event / jarvis-context） |
+| `rust/` | Rust サイドカー群（policy / mcp-gw / event / context） |
 | `adr/` | アーキテクチャ決定記録 |
 | `specs/` | テスト仕様 |
 | `docs/` | 運用・設計ドキュメント |
