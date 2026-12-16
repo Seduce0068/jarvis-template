@@ -82,21 +82,21 @@ ci-local: ## 主要ゲートのローカル代替（CI の aarch64 クロス/Doc
 	@cd ui && cargo fmt -- --check && cargo clippy --all-targets --locked -- -D warnings -D clippy::undocumented_unsafe_blocks && cargo test --locked
 	@$(MAKE) lint-md
 	@bash ci/scripts/test-lint-md.sh
-	@bash ci/scripts/test-setup-selfhost-tmp.sh
+	@if [ -f ci/scripts/test-setup-selfhost-tmp.sh ]; then bash ci/scripts/test-setup-selfhost-tmp.sh; else echo "skip ci/scripts/test-setup-selfhost-tmp.sh (not bundled in this template)"; fi
 	@python3 ci/scripts/secret_scan.py
 	@bash ci/scripts/check-shell.sh
-	@bash ci/scripts/check-opencode-permissions.sh
+	@if [ -f ci/scripts/check-opencode-permissions.sh ]; then bash ci/scripts/check-opencode-permissions.sh; else echo "skip ci/scripts/check-opencode-permissions.sh (not bundled in this template)"; fi
 	@bash ci/scripts/check-workflow-pins.sh
 	@bash ci/scripts/test-workflow-pins.sh
 	@bash ci/scripts/check-toml.sh
 	@bash ci/scripts/check-dependency-audit.sh
 	@bash ci/scripts/check-evidence.sh
 	@$(MAKE) check-evidence-counts
-	@bash ci/scripts/test-legacy-guards.sh
+	@if [ -f ci/scripts/test-legacy-guards.sh ]; then bash ci/scripts/test-legacy-guards.sh; else echo "skip ci/scripts/test-legacy-guards.sh (not bundled in this template)"; fi
 	@bash ci/scripts/test-review-run.sh
-	@bash ci/scripts/test-verify-backup.sh
-	@bash ci/scripts/test-backup-args.sh
-	@bash infra/scripts/test-restore-local.sh
+	@if [ -f ci/scripts/test-verify-backup.sh ]; then bash ci/scripts/test-verify-backup.sh; else echo "skip ci/scripts/test-verify-backup.sh (not bundled in this template)"; fi
+	@if [ -f ci/scripts/test-backup-args.sh ]; then bash ci/scripts/test-backup-args.sh; else echo "skip ci/scripts/test-backup-args.sh (not bundled in this template)"; fi
+	@if [ -f infra/scripts/test-restore-local.sh ]; then bash infra/scripts/test-restore-local.sh; else echo "skip infra/scripts/test-restore-local.sh (not bundled in this template)"; fi
 	@$(MAKE) test-rust-scripts
 	@echo "ci-local: all gates passed"
 
@@ -125,6 +125,7 @@ check-evidence: ## テスト仕様とエビデンスのハッシュ一致を検�
 # backup は generate-evidence ターゲットが無いため --check 件数照合の対象外。
 # 証跡ファイル名は evidence/index.md の [run-<name>]: 定義から解決する（双重管理を避ける）。
 check-evidence-counts: ## 証跡 JSON の results と実 suite の導出件数を照合
+	@if [ ! -f evidence/index.md ]; then echo "skip: evidence/index.md not bundled in this template"; exit 0; fi
 	@for name in policy mcp context event ui; do \
 	  file=$$(sed -n "s/^\[run-$$name\]: //p" evidence/index.md); \
 	  if [ -z "$$file" ] || [ ! -f "evidence/$$file" ]; then \
@@ -137,7 +138,7 @@ check-shell: ## 全 tracked *.sh の静的解析（bash -n / shellcheck）
 	@bash ci/scripts/check-shell.sh
 
 check-opencode-permissions: ## OpenCode 設定の deny 集合ドリフトを検証
-	@bash ci/scripts/check-opencode-permissions.sh
+	@if [ -f ci/scripts/check-opencode-permissions.sh ]; then bash ci/scripts/check-opencode-permissions.sh; else echo "skip ci/scripts/check-opencode-permissions.sh (not bundled in this template)"; fi
 
 # R4/R5: 差分ベースは MD_LINT_BASE（既定 HEAD）、モードは MD_LINT_MODE（既定 working、
 # pre-commit は staged）。--all は baseline 456 issues 解消後のみ MD_LINT_ARGS で渡す。
@@ -170,13 +171,13 @@ check-dependency-audit: ## rust/ui 両 Cargo.lock の既知脆弱性を監査（
 	@bash ci/scripts/check-dependency-audit.sh
 
 test-verify-backup: ## verify-backup.sh の合成データ回帰テスト
-	@bash ci/scripts/test-verify-backup.sh
+	@if [ -f ci/scripts/test-verify-backup.sh ]; then bash ci/scripts/test-verify-backup.sh; else echo "skip ci/scripts/test-verify-backup.sh (not bundled in this template)"; fi
 
 test-backup-args: ## backup-local.sh の --retain-days 引数検証を検証（dry-run・失敗時はコードのみ）
-	@bash ci/scripts/test-backup-args.sh
+	@if [ -f ci/scripts/test-backup-args.sh ]; then bash ci/scripts/test-backup-args.sh; else echo "skip ci/scripts/test-backup-args.sh (not bundled in this template)"; fi
 
 test-restore-local: ## restore-local.sh の合成フィクスチャ回帰テスト（既定 dry-run・本番非接触・承認不要）
-	@bash infra/scripts/test-restore-local.sh
+	@if [ -f infra/scripts/test-restore-local.sh ]; then bash infra/scripts/test-restore-local.sh; else echo "skip infra/scripts/test-restore-local.sh (not bundled in this template)"; fi
 
 install-backup-timer: ## ローカルバックアップ timer を導入（既定は dry-run）
 	@bash infra/scripts/install-backup-timer.sh

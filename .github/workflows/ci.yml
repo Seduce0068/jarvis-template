@@ -107,7 +107,9 @@ jobs:
         # only avoids aborting the shell here, it does not let the gate pass).
         # push-to-master may be a no-op (already checked on the PR); baseline
         # 456 issues stay excluded until P3-4 is resolved.
-        MD_LINT_BASE=HEAD make lint-md
+        if [ "${{ github.event_name }}" = "pull_request" ]; then MD_LINT_BASE="${{ github.event.pull_request.base.sha }}"; elif [ -n "${{ github.event.before }}" ]; then MD_LINT_BASE="${{ github.event.before }}"; else MD_LINT_BASE=HEAD; fi
+        git fetch --no-tags --depth=1 origin "$MD_LINT_BASE" || true
+        MD_LINT_BASE="$MD_LINT_BASE" make lint-md
         # I93-A: dependency advisory audit for rust/ and ui/ Cargo.lock.
         # Precondition: cargo-audit is installed at a pinned version on the
         # runner; the gate fails closed with AUDIT_TOOL_MISSING otherwise.
