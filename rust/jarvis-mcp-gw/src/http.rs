@@ -1256,9 +1256,6 @@ requires_approval = true
         assert_ne!(mcp_client_ok.status(), reqwest::StatusCode::UNAUTHORIZED);
     }
 
-    /// Issue #5: a legacy deployment that only set `admin_token` keeps working
-    /// through the one-way fallback; a wrong value is still rejected.
-
     /// I99-C: the healthy wire body is the shared `jarvis-core` literal and a
     /// degraded answer is a 503 with one complete fixed body. Both are pinned
     /// byte for byte so a relay cannot rewrite the health contract unnoticed.
