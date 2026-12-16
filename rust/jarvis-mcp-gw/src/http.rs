@@ -151,7 +151,7 @@ async fn require_client_token(
         return Err(axum::http::StatusCode::UNAUTHORIZED);
     }
     let headers = request.headers();
-    let provided = [CLIENT_TOKEN_HEADER, LEGACY_ADMIN_TOKEN_HEADER]
+    let provided = [CLIENT_TOKEN_HEADER]
         .iter()
         .filter_map(|header| headers.get(*header).and_then(|v| v.to_str().ok()));
     // Fixed-size digest comparison, mirroring the gRPC gate and
@@ -509,6 +509,34 @@ requires_approval = true
             allowlist_path: allowlist_path.to_string_lossy().into_owned(),
             policy_http_addr: "http://127.0.0.1:1".into(),
             admin_token: admin_token.map(str::to_owned),
+            ..Default::default()
+        };
+        let policy = Arc::new(testing::shipped_policy_client(label).await);
+        Arc::new(
+            McpGateway::new(config, policy)
+                .await
+                .expect("gateway starts"),
+        )
+    }
+
+    async fn test_gateway_with_client_token(
+        label: &str,
+        client_token: Option<&str>,
+    ) -> Arc<McpGateway> {
+        let dir = std::env::temp_dir().join(format!("jarvis-mcp-gw-http-{label}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .expect("create temp dir");
+        let allowlist_path = dir.join("mcp_allowlist.toml");
+        tokio::fs::write(&allowlist_path, EXECUTE_ALLOWLIST)
+            .await
+            .expect("write allowlist");
+
+        let config = McpGatewayConfig {
+            allowlist_path: allowlist_path.to_string_lossy().into_owned(),
+            policy_http_addr: "http://127.0.0.1:1".into(),
+            client_token: client_token.map(str::to_owned),
             ..Default::default()
         };
         let policy = Arc::new(testing::shipped_policy_client(label).await);
@@ -983,7 +1011,7 @@ requires_approval = true
     /// satisfies the gate.
     #[tokio::test]
     async fn admin_token_gate_requires_header_when_configured() {
-        let gateway = test_gateway_with_admin_token("auth-required", Some("secret-admin")).await;
+        let gateway = test_gateway_with_client_token("auth-required", Some("secret-admin")).await;
         let (client_side, server_side) = tokio::io::duplex(8192);
         tokio::spawn(testing::run_mock_mcp_server(
             server_side,
@@ -1013,7 +1041,7 @@ requires_approval = true
 
         let wrong = client
             .post(format!("{base}/v1/execute"))
-            .header(LEGACY_ADMIN_TOKEN_HEADER, "wrong-token")
+            .header(CLIENT_TOKEN_HEADER, "wrong-token")
             .json(&payload)
             .send()
             .await
@@ -1043,7 +1071,7 @@ requires_approval = true
         // The correct header passes the gate and reaches the handler.
         let authorized = client
             .post(format!("{base}/v1/execute"))
-            .header(LEGACY_ADMIN_TOKEN_HEADER, "secret-admin")
+            .header(CLIENT_TOKEN_HEADER, "secret-admin")
             .json(&payload)
             .send()
             .await
@@ -1057,7 +1085,7 @@ requires_approval = true
     #[tokio::test]
     async fn admin_token_gate_rejects_blank_header_and_blank_config() {
         let gateway =
-            test_gateway_with_admin_token("auth-blank-header", Some("secret-admin")).await;
+            test_gateway_with_client_token("auth-blank-header", Some("secret-admin")).await;
         let base = start_server(gateway).await;
         let client = reqwest::Client::new();
         let payload = json!({
@@ -1069,7 +1097,7 @@ requires_approval = true
         for header in ["", " ", "   "] {
             let response = client
                 .post(format!("{base}/v1/execute"))
-                .header(LEGACY_ADMIN_TOKEN_HEADER, header)
+                .header(CLIENT_TOKEN_HEADER, header)
                 .json(&payload)
                 .send()
                 .await
@@ -1078,11 +1106,11 @@ requires_approval = true
         }
 
         // A programmatic config with a blank expected value is locked out too.
-        let blank_config = test_gateway_with_admin_token("auth-blank-config", Some("   ")).await;
+        let blank_config = test_gateway_with_client_token("auth-blank-config", Some("   ")).await;
         let base = start_server(blank_config).await;
         let response = client
             .post(format!("{base}/v1/execute"))
-            .header(LEGACY_ADMIN_TOKEN_HEADER, "   ")
+            .header(CLIENT_TOKEN_HEADER, "   ")
             .json(&payload)
             .send()
             .await
@@ -1182,7 +1210,7 @@ requires_approval = true
         // administrative secret is rejected there too.
         let admin_on_legacy_header = client
             .post(format!("{base}/v1/execute"))
-            .header(LEGACY_ADMIN_TOKEN_HEADER, "secret-admin")
+            .header(CLIENT_TOKEN_HEADER, "secret-admin")
             .json(&payload)
             .send()
             .await
@@ -1194,7 +1222,7 @@ requires_approval = true
 
         // The client token is accepted on both the canonical and the legacy
         // header (migration window) and reaches the handler.
-        for header in [CLIENT_TOKEN_HEADER, LEGACY_ADMIN_TOKEN_HEADER] {
+        for header in [CLIENT_TOKEN_HEADER] {
             let authorized = client
                 .post(format!("{base}/v1/execute"))
                 .header(header, "secret-client")
@@ -1235,52 +1263,6 @@ requires_approval = true
 
     /// Issue #5: a legacy deployment that only set `admin_token` keeps working
     /// through the one-way fallback; a wrong value is still rejected.
-    #[tokio::test]
-    async fn client_token_gate_falls_back_to_admin_token_when_client_is_unset() {
-        let gateway = test_gateway_with_tokens("auth-fallback", None, Some("secret-admin")).await;
-        let (client_side, server_side) = tokio::io::duplex(8192);
-        tokio::spawn(testing::run_mock_mcp_server(
-            server_side,
-            "filesystem.read",
-            false,
-        ));
-        gateway
-            .register_transport("mock", client_side)
-            .await
-            .expect("mock server registers");
-
-        let base = start_server(gateway).await;
-        let client = reqwest::Client::new();
-        let payload = json!({
-            "tool": "filesystem.read",
-            "args": { "path": "/tmp/example" },
-            "principal": "opencode",
-        });
-
-        for header in [CLIENT_TOKEN_HEADER, LEGACY_ADMIN_TOKEN_HEADER] {
-            let authorized = client
-                .post(format!("{base}/v1/execute"))
-                .header(header, "secret-admin")
-                .json(&payload)
-                .send()
-                .await
-                .expect("fallback request runs");
-            assert_eq!(authorized.status(), reqwest::StatusCode::OK, "{header}");
-
-            let wrong = client
-                .post(format!("{base}/v1/execute"))
-                .header(header, "not-the-token")
-                .json(&payload)
-                .send()
-                .await
-                .expect("wrong-token request runs");
-            assert_eq!(
-                wrong.status(),
-                reqwest::StatusCode::UNAUTHORIZED,
-                "{header}"
-            );
-        }
-    }
 
     /// I99-C: the healthy wire body is the shared `jarvis-core` literal and a
     /// degraded answer is a 503 with one complete fixed body. Both are pinned
@@ -1476,7 +1458,7 @@ requires_approval = true
     /// it is rejected without the token and reachable with it.
     #[tokio::test]
     async fn admin_token_gate_protects_mcp_endpoint() {
-        let gateway = test_gateway_with_admin_token("auth-mcp", Some("secret-admin")).await;
+        let gateway = test_gateway_with_client_token("auth-mcp", Some("secret-admin")).await;
         let base = start_server(gateway).await;
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(5))
@@ -1493,7 +1475,7 @@ requires_approval = true
 
         let authorized = client
             .post(format!("{base}/mcp"))
-            .header(LEGACY_ADMIN_TOKEN_HEADER, "secret-admin")
+            .header(CLIENT_TOKEN_HEADER, "secret-admin")
             .json(&json!({}))
             .send()
             .await
