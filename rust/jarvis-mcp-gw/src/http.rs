@@ -51,11 +51,6 @@ struct ExecuteToolResponse {
 /// administrative credential when a dedicated client token is configured.
 const CLIENT_TOKEN_HEADER: &str = "x-jarvis-client-token";
 
-/// Pre-split header, still accepted on the data plane for the migration
-/// window. It is only ever compared against the data-plane credential, so it
-/// does not grant any extra authority: `RegisterMcpServer` stays admin-only.
-const LEGACY_ADMIN_TOKEN_HEADER: &str = "x-jarvis-admin-token";
-
 /// Fixed wording for authorization denials, shared with the gRPC adapter so
 /// both transports return the same phrase. Tool/principal names are omitted
 /// as well: the caller already knows them, and interpolating backend text
