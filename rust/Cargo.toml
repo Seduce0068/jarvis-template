@@ -86,7 +86,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 futures-util = "0.3"
 
 # Policy / Auth
-cedar-policy = "4.15"
+cedar-policy = "4.16"
 casbin = "2.20"
 
 # MCP - rmcp 3.x (audit: RUSTSEC-2026-0189 / -0462 fixed in >= 3.9.0)
