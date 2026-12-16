@@ -24,7 +24,7 @@ jobs:
     # I84-A: 共通指示 §5 により参照はタグ `v1` にピン留めする（互換更新はタグの
     # 付け替え、破壊的変更は v2 を切る方針）。タグ自体は可変なので、監査用に
     # 現行の解決先をここへ記録する。
-    # 2026-12-15 確認: refs/tags/v1 -> 9be8bfed02b5ade14b7bb10718da4fd84c06b1de
+    # 2026-12-15 確認: refs/tags/v1 -> 460a8f4fba6d3b6897ea22da8063bf9f72f181da
     #   (Seduce0068/workflows, commit "fix(rust-gates): split apt_packages on
     #   whitespace, tabs, and newlines (#6)", 2026-12-13)。旧 v1 は 9d1277e
     #   (同PR head・tree同一) / e2da74e (2026-12-10) /

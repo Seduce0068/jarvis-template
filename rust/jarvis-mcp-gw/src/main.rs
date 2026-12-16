@@ -302,6 +302,15 @@ async fn main() -> Result<()> {
     jarvis_mcp_gw::http::install_metrics()?;
 
     let config = jarvis_mcp_gw::config::McpGatewayConfig::load()?;
+    if config.client_token.is_none()
+        && config.admin_token.is_none()
+        && std::env::var("JARVIS_MCP_GW_ALLOW_INSECURE_NO_TOKEN").as_deref() != Ok("1")
+    {
+        eprintln!(
+            "error: JARVIS_MCP_GW_CLIENT_TOKEN (or ADMIN_TOKEN) must be configured, or set JARVIS_MCP_GW_ALLOW_INSECURE_NO_TOKEN=1 for local development"
+        );
+        std::process::exit(1);
+    }
     let policy_client = Arc::new(PolicyClient::new(&config.policy_grpc_addr)?);
 
     let gateway = McpGateway::new(config.clone(), policy_client).await?;

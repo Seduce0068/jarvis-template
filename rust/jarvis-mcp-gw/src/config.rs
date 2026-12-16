@@ -183,14 +183,13 @@ impl McpGatewayConfig {
         Ok(config)
     }
 
-    /// Effective data-plane credential: [`Self::client_token`] when set, else
-    /// the legacy [`Self::admin_token`] fallback.
+    /// Effective data-plane credential: the client token only (admin fallback removed).
     ///
     /// The fallback exists so deployments that only ever configured an admin
     /// token keep working; it is never used in the other direction, so a
     /// client credential cannot authorize `RegisterMcpServer`.
     pub fn data_plane_token(&self) -> Option<&str> {
-        self.client_token.as_deref().or(self.admin_token.as_deref())
+        self.client_token.as_deref()
     }
 
     /// Fail-closed startup validation of the optional admin token (R4-FIX a).
@@ -594,13 +593,13 @@ mcp_principal = "opencode"
         assert_eq!(config.client_token, None);
         assert!(!config.allow_runtime_registration);
         assert!(config.allowed_mcp_binaries.is_empty());
-        // No client token yet: the legacy admin token keeps the data plane
-        // usable. A client token, once set, wins.
+        // No client token: the data plane has no credential (admin fallback removed;
+        // startup rejects tokenless configs unless explicitly opted out).
         let legacy = McpGatewayConfig {
             admin_token: Some("legacy-admin".into()),
             ..Default::default()
         };
-        assert_eq!(legacy.data_plane_token(), Some("legacy-admin"));
+        assert_eq!(legacy.data_plane_token(), None);
         let split = McpGatewayConfig {
             client_token: Some("client-secret".into()),
             admin_token: Some("legacy-admin".into()),

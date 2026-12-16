@@ -526,7 +526,7 @@ impl Default for EventConfig {
             webhook_addr: "127.0.0.1:8085".into(),
             ha_url: "http://homeassistant.local:8123".into(),
             ha_token: "".into(),
-            android_mcp_url: "http://127.0.0.1:49374".into(),
+            android_mcp_url: "http://127.0.0.1:8765".into(),
             opencode_url: "http://127.0.0.1:49374".into(),
             opencode_location: "/home/jarvis/repos".into(),
             opencode_password: None,
@@ -565,7 +565,7 @@ grpc_addr = "127.0.0.1:50053"
 http_addr = "127.0.0.1:8083"
 webhook_addr = "127.0.0.1:8085"
 ha_url = "http://homeassistant.local:8123"
-android_mcp_url = "http://127.0.0.1:49374"
+android_mcp_url = "http://127.0.0.1:8765"
 opencode_url = "http://127.0.0.1:49374"
 opencode_location = "/home/jarvis/repos"
 policy_grpc_addr = "http://127.0.0.1:50051"
