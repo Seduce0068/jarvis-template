@@ -49,6 +49,7 @@ jobs:
           # Review the PR head, not the default branch (manual dispatch only).
           ref: refs/pull/${{ github.event.inputs.pr_number }}/head
           fetch-depth: 0
+          persist-credentials: false
       - name: Confirm target PR exists (read-only) and resolve base branch
         id: pr
         env:
