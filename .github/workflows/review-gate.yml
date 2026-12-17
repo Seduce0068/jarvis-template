@@ -49,11 +49,20 @@ jobs:
           # Review the PR head, not the default branch (manual dispatch only).
           ref: refs/pull/${{ github.event.inputs.pr_number }}/head
           fetch-depth: 0
-      - name: Confirm target PR exists (read-only)
+      - name: Confirm target PR exists (read-only) and resolve base branch
+        id: pr
         env:
           PR_NUMBER: ${{ github.event.inputs.pr_number }}
           GH_TOKEN: ${{ github.token }}
-        run: gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json number,title,state
+        run: |
+          gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json number,title,state,baseRefName
+          base_ref="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json baseRefName --jq .baseRefName)"
+          echo "base_ref=${base_ref}" >> "$GITHUB_OUTPUT"
+      - name: Install rust-script (if missing)
+        run: |
+          if ! command -v rust-script >/dev/null 2>&1; then
+            cargo install rust-script --locked
+          fi
       - name: Install cargo-audit (pinned 0.23.0)
         # ci-local runs check-dependency-audit.sh (make check-dependency-audit), which fails
         # closed with AUDIT_TOOL_MISSING when cargo-audit is absent on the
@@ -71,4 +80,6 @@ jobs:
         # R6: pass an explicit base so the markdownlint gate does not no-op on
         # this clean PR-head checkout (ci.yml uses the same pattern). fetch-depth: 0
         # above makes origin/master available.
-        run: MD_LINT_BASE=origin/master make ci-local
+        env:
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+        run: MD_LINT_BASE="origin/${BASE_REF}" make ci-local
