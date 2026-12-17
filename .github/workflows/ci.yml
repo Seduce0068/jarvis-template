@@ -24,9 +24,10 @@ jobs:
     # I84-A: 共通指示 §5 により参照はタグ `v1` にピン留めする（互換更新はタグの
     # 付け替え、破壊的変更は v2 を切る方針）。タグ自体は可変なので、監査用に
     # 現行の解決先をここへ記録する。
-    # 2026-12-15 確認: refs/tags/v1 -> 460a8f4fba6d3b6897ea22da8063bf9f72f181da
-    #   (Seduce0068/workflows, commit "fix(rust-gates): split apt_packages on
-    #   whitespace, tabs, and newlines (#6)", 2026-12-13)。旧 v1 は 9d1277e
+    # 2026-12-18 確認: refs/tags/v1 -> c81d5faf4054afa78817fcbdd85e2e71b3c25ea3
+    #   (Seduce0068/workflows, commit "fix(rust-gates): skip rustup network
+    #   install on self-hosted when toolchain is preinstalled (#16)",
+    #   2026-12-17)。旧 v1 は 460a8f4 (2026-12-13, PR #6) / 9d1277e
     #   (同PR head・tree同一) / e2da74e (2026-12-10) /
     #   be00108 (v1-pre-move-20261210 タグとして退避)
     # 再確認: `bash ci/scripts/check-workflow-pins.sh`（make check-workflow-pins、
