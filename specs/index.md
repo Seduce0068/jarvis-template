@@ -3,6 +3,9 @@
 JARVIS のテスト仕様の索引です。
 内容の根拠は各本文を参照してください（索引は候補選択の材料であり保証ではありません）。
 
+> 注記: 本リポジトリ（`jarvis-template`）は Tier 0 公開テンプレートのため、
+> 非公開リポジトリ固有の `evidence/` と `todo.md` は除外されています。
+
 ## 仕様一覧
 
 - [test-policy-approval.md](test-policy-approval.md)
@@ -30,5 +33,5 @@ JARVIS のテスト仕様の索引です。
 
 ## 関連
 
-- [evidence/index.md](../evidence/index.md): 各仕様に対応するテスト実行エビデンスの索引。
-- [todo.md](../todo.md): 仕様の根拠とした残タスク・判断事項。
+- [docs/integration/evidence-regeneration.md](../docs/integration/evidence-regeneration.md): テスト仕様変更時のエビデンス再生成手順。
+- [docs/integration/index.md](../docs/integration/index.md): 連携・運用ドキュメント索引。

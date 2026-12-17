@@ -1,7 +1,7 @@
 ---
 type: Reference
-title: "AGENTS.md for jarvis"
-description: "Repository-specific guidance and developer workflows for JARVIS Personal AI."
+title: "AGENTS.md for jarvis-template"
+description: "Repository-specific guidance and developer workflows for the sanitized Tier 0 JARVIS template."
 tags:
   - agents
   - jarvis
@@ -12,29 +12,32 @@ generated:
   at: "2026-10-09T00:00:00+09:00"
 ---
 
-## Global Settings
+## Tier 0 Public Template Boundary
 
-- Common rules are inherited from the shared canonical
-  `~/.agents/AGENTS.md`.
-- This file records only project-specific deltas. Do not duplicate global
-  rules; override them only where this project differs.
-- The project TODO source of truth is [todo.md](todo.md) (cross-review
-  consolidated). The global TODO `~/.config/opencode/todo.md` is only for
-  cross-project tasks.
-- If this file conflicts with the global rules, the project-specific
-  statement here takes precedence.
+- **Repository:** `jarvis-template` — sanitized public template derived from the
+  private `jarvis` Personal AI System.
+- **Excluded private artifacts:** host-specific systemd units / deploy scripts
+  under `infra/` (except build-time config templates under `infra/config/`),
+  `todo.md`, `docs/integration/remaining-tasks.md`, `docs/integration/dsh.md`,
+  and `evidence/` are intentionally omitted from this public template.
+- **Sanitization rule:** never commit personal domains, Tailscale hostnames,
+  real secrets, or machine-specific paths. Run `make secret-scan` before opening
+  a PR.
+- If a downstream fork inherits global rules from `~/.agents/AGENTS.md`, this
+  file records repository-specific deltas and takes precedence on conflict.
 
 ## Overview
 
-- **Repository:** `jarvis` — JARVIS Personal AI System
-- **Architecture:** Unified ADR at `adr/0001-unified-architecture.md`; local-only infra in `adr/0004-local-only-no-oci.md`; GPUI desktop UI in `adr/0005-gpui-desktop-adoption.md`
-- **Core Decision:** OpenCode V2 = Official Agent Runtime; JARVIS Rust services = Policy/MCP/Event/Context sidecars
+- **Architecture:** Unified ADR at [adr/0001-unified-architecture.md](adr/0001-unified-architecture.md);
+  local-only infra in [adr/0004-local-only-no-oci.md](adr/0004-local-only-no-oci.md);
+  GPUI desktop UI in [adr/0005-gpui-desktop-adoption.md](adr/0005-gpui-desktop-adoption.md).
+- **Core Decision:** OpenCode V2 = Official Agent Runtime; JARVIS Rust services = Policy/MCP/Event/Context sidecars.
 
 ## Project Structure
 
-```
-jarvis/
-├── adr/                          # Architecture Decision Records
+```text
+jarvis-template/
+├── adr/                          # Architecture Decision Records (adr/index.md)
 │   ├── 0001-unified-architecture.md
 │   ├── 0002-runtime-agnostic.md
 │   ├── 0003-native-web-fetch.md
@@ -50,12 +53,12 @@ jarvis/
 │   ├── Cargo.toml                # gpui-pre / gpui-pre-platform / ureq
 │   └── src/                      # approvals.rs, policy_client.rs, main.rs
 ├── ci/                           # Review-flow pipeline definitions
-│   ├── review-gate.yml           # review-flow pipeline (not wired to Actions yet)
-│   └── scripts/                  # review-run.sh, secret_scan.py, check-shell.sh
-├── docs/                         # Architecture reports and integration docs
-│   ├── architecture/             # report.md (authoritative), calc.rs, index.md
-│   └── integration/              # remaining-tasks.md, tool-matrix.md, index.md
-└── todo.md                       # Cross-review consolidated TODO (project source of truth)
+│   ├── review-gate.yml           # review-flow reference pipeline (not wired to Actions)
+│   └── scripts/                  # review-run.sh, secret_scan.py, check-shell.sh, check-workflow-pins.sh
+├── config/templates/             # Sanitized .env examples
+└── docs/                         # Architecture reports and integration docs
+    ├── architecture/             # report.md (legacy OCI reference), calc.rs, index.md
+    └── integration/              # local-operations-runbook.md, tool-matrix.md, index.md
 ```
 
 ## Development Workflows
@@ -83,22 +86,21 @@ cargo check --workspace --locked
 ### Infrastructure (local systemd; OCI unused)
 
 OCI is not used ([ADR-0004](adr/0004-local-only-no-oci.md)). Services run as
-systemd units on the local host. 本テンプレートには infra/（systemd unit・
+systemd units on the local host. 本テンプレートには `infra/`（systemd unit・
 デプロイスクリプト）は含まれません。利用者は自分の環境に合わせて用意してください。
 なお `infra/config/` 配下のポリシー・許可リスト・PII パターンは、ビルド時に
 参照されるため本テンプレートに含まれています。
 
 ### CI/CD
 
-Pushes to `master` and pull requests run `.github/workflows/ci.yml`, which
+Pushes to `main` and pull requests run `.github/workflows/ci.yml`, which
 delegates to the shared `Seduce0068/workflows` `rust-gates.yml@v1` workflow
 (fmt, check, test, clippy) with `working_directory: rust`.
 
 `ci/review-gate.yml` is the (unwired) 3-stage reference pipeline: it includes
 auto-merge and OpenCode credentials, so it stays unwired until those policies
 are decided. The safe part is wired as
-`.github/workflows/review-gate.yml` (manual dispatch only, read-only gates;
-see CI-1/CI-2 in [docs/integration/remaining-tasks.md](docs/integration/remaining-tasks.md)).
+`.github/workflows/review-gate.yml` (manual dispatch only, read-only gates).
 The unwired reference pipeline has 3 stages: Stage 1 automated gates,
 Stage 2 cross review, Stage 3 merge gate (auto-merge). The wired manual
 workflow runs only the read-only gate stage (`make ci-local`); it never
@@ -117,11 +119,11 @@ bash ci/scripts/review-run.sh "/review-flow metrics --days 30 --json"
 # Deploy/verify: 本テンプレートにはデプロイスクリプトは含まれません。
 # 自分の環境に合わせて用意してください（例: systemd unit の配置と再起動）。
 
-# View logs
+# View logs (on a deployed host)
 sudo journalctl -u jarvis-policy -u jarvis-mcp-gw -u jarvis-event -u jarvis-context -f
 
-# Backup: ローカル専用バックアップ（ADR-0004, BK-1/BK-2）。
-# バックアップ手順は自分の環境に合わせて用意してください。
+# Backup: ローカル専用バックアップ（ADR-0004）。
+# 設計・復旧手順は docs/integration/backup-restore-runbook.md を参照してください。
 ```
 
 ## Key Commands
@@ -138,10 +140,7 @@ sudo journalctl -u jarvis-policy -u jarvis-mcp-gw -u jarvis-event -u jarvis-cont
 | Verify UI gates | `make ui-test` |
 | Local CI gates (CI 停止時の代替) | `make ci-local` |
 | Secret scan (値を出力しない) | `make secret-scan` |
-| Backup preflight (read-only) | `make backup-preflight` |
-| Install backup timer (dry-run default) | `make install-backup-timer`（適用は `sudo ... --apply`） |
-| Verify backup integrity | `make verify-backup`（読み取り専用・作業コピーのスクリプトを使用） |
-| Install verify script | `sudo make install-verify-backup`（root 必須） |
+| Workflow pin check | `make check-workflow-pins` |
 | Legacy guard regression | `make safety-test`（`ci-local` にも含まれる） |
 
 ## Service Ports (localhost only, accessed via Tailscale)
@@ -156,23 +155,15 @@ sudo journalctl -u jarvis-policy -u jarvis-mcp-gw -u jarvis-event -u jarvis-cont
 | code-server | 8080 | http://localhost:8080 |
 | OpenTelemetry | 4317 (gRPC), 4318 (HTTP), 13133 (health), 1777 (pprof), 55679 (zpages), 8888 (internal metrics) | [health](http://localhost:13133) |
 
-All OTLP/extension listeners bind to `127.0.0.1` in the repo template
-(`infra/config/otelcol-config.yaml`); the live unit reads its own config at
-`/etc/jarvis/otelcol-config.yaml`.
+All OTLP/extension listeners bind to `127.0.0.1` in the reference setup; on a
+deployed host, configure the unit to read its config from `/etc/jarvis/otelcol-config.yaml`.
 
 ## Configuration
 
-Rust services receive secrets from **Bitwarden Secrets Manager** via
-`bws run`, using the root-owned `/etc/jarvis/bws.env` (`BWS_ACCESS_TOKEN`).
-`otelcol` runs directly (no `op run` / `bws run` in its unit, SEC-1 2026-11-16);
-the Grafana credential supply path is not yet identified. Do not assume
-`infra/config/otel.env` is in use.
-
-The `infra/config/*.env` files are reference templates and retain legacy
-`op://` references; the current systemd units do not use them directly.
-
-Config files live in `/etc/jarvis/` on the local host and are provisioned by the
-deploy scripts.
+In the reference host setup, Rust services receive secrets from **Bitwarden
+Secrets Manager** via `bws run`, using a root-owned `/etc/jarvis/bws.env`
+(`BWS_ACCESS_TOKEN`). Environment variable templates for local development live
+in `config/templates/jarvis.env.example` and `config/templates/mobile.env.example`.
 
 ## Architecture Boundaries
 
@@ -201,6 +192,8 @@ deploy scripts.
 - [ADR-0003: web.fetch native implementation](adr/0003-native-web-fetch.md)
 - [ADR-0004: Local-only (no OCI)](adr/0004-local-only-no-oci.md)
 - [ADR-0005: GPUI desktop adoption](adr/0005-gpui-desktop-adoption.md)
+- [Integration Docs Index](docs/integration/index.md)
+- [Test Specs Index](specs/index.md)
 - [OpenCode V2 Docs](https://opencode.ai/v2/docs)
 - [Cedar Policy Language](https://www.cedarpolicy.com/)
 - [rmcp - Rust MCP SDK](https://github.com/rmcp-rs/rmcp)
