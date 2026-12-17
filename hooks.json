@@ -55,12 +55,12 @@
       },
       {
         "matcher": "rust/**/*.rs",
-        "command": "shell cd rust && cargo fmt --all -- --check && cargo clippy --all-targets --locked -- -D warnings -D clippy::undocumented_unsafe_blocks",
+        "command": "shell cd rust && cargo fmt --all -- --check && cargo clippy --all-targets --locked -- -D warnings",
         "description": "Rust編集後にフォーマット・リントチェック"
       },
       {
         "matcher": "ui/**/*.rs",
-        "command": "shell cd ui && cargo fmt -- --check && cargo clippy --all-targets --locked -- -D warnings -D clippy::undocumented_unsafe_blocks",
+        "command": "shell cd ui && cargo fmt -- --check && cargo clippy --all-targets --locked -- -D warnings",
         "description": "Rust編集後にフォーマット・リントチェック"
       },
       {

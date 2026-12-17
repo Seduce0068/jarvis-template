@@ -2,6 +2,12 @@
 
 ADR ディレクトリに変更を加えたコミットの記録。日付見出しは新しい順。
 
+## 2026-12-17
+
+- [`0006-reframe-governance-sidecar.md`](0006-reframe-governance-sidecar.md):
+  JARVIS を runtime 非依存の agent governance sidecar / personal agent control plane
+  として再定義し、ペルソナ実装を追わない決定を追加。
+
 ## 2026-11-22
 
 - [`0004-local-only-no-oci.md`](0004-local-only-no-oci.md): バックアップ保存先の
