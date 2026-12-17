@@ -16,6 +16,13 @@ on:
         description: "PR number to check (read-only)"
         required: true
         type: number
+      runner:
+        description: "Execution runner (default: self-hosted)"
+        type: choice
+        default: self-hosted
+        options:
+          - self-hosted
+          - ubuntu-latest
 
 permissions:
   contents: read
@@ -28,7 +35,7 @@ concurrency:
 jobs:
   gate-check:
     name: Read-only gate check
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'self-hosted' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -47,19 +54,17 @@ jobs:
           PR_NUMBER: ${{ github.event.inputs.pr_number }}
           GH_TOKEN: ${{ github.token }}
         run: gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json number,title,state
-      - name: Install cargo-audit (pinned 0.23.0)
-        # ci-local runs check-dependency-audit.sh (make check-dependency-audit), which fails
-        # closed with AUDIT_TOOL_MISSING when cargo-audit is absent on the
-        # runner. Mirror the pinned install in ci.yml's cargo-audit install step.
+      - name: Install cargo-audit (pinned via Makefile)
+        # Single source of truth: Makefile CARGO_AUDIT_VERSION (same as ci.yml).
         # The version probe keeps this idempotent on reused runners; --locked
         # freezes the installer's transitive dependencies.
         run: |
-          if ! cargo audit --version 2>/dev/null | grep -Eq '0\.23\.0([^0-9]|$)'; then
-            cargo install cargo-audit --version 0.23.0 --locked
+          AUDIT_VERSION="$(make -s print-cargo-audit-version)"
+          AUDIT_REGEX="$(printf '%s' "$AUDIT_VERSION" | sed 's/\./\\./g')"
+          if ! cargo audit --version 2>/dev/null | grep -Eq "${AUDIT_REGEX}([^0-9]|$)"; then
+            cargo install cargo-audit --version "$AUDIT_VERSION" --locked
           fi
       - name: Install rust-script (pinned 0.36.0)
-        # ci-local runs test-rust-scripts, which calls rust-script; ubuntu-latest
-        # does not ship it. Mirror ci.yml's pinned install step.
         run: |
           if ! rust-script --version 2>/dev/null | grep -Eq '0\.36\.0([^0-9]|$)'; then
             cargo install rust-script --version 0.36.0 --locked
@@ -68,9 +73,9 @@ jobs:
         # Use the repo's own verified gate suite instead of opencode/CLI.
         # This avoids OpenCode credentials entirely while still checking
         # fmt / check / test / clippy / UI / secret scan / safety guards.
-        # actions/checkout with an explicit PR-head ref does not create
-        # origin/master, so fetch it explicitly before the markdownlint gate
-        # validates MD_LINT_BASE (ci.yml uses the same pattern).
+        # R6: pass an explicit base so the markdownlint gate does not no-op on
+        # this clean PR-head checkout (ci.yml uses the same pattern). fetch-depth: 0
+        # above makes origin/master available.
         run: |
           git fetch --no-tags --depth=1 origin master || true
           MD_LINT_BASE=origin/master make ci-local

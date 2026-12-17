@@ -412,7 +412,7 @@ impl KillSwitch {
         let Some(path) = &self.state_path else {
             return;
         };
-        let contents = match std::fs::read_to_string(path) {
+        let contents = match read_state_file_bounded(path) {
             Ok(contents) => contents,
             // A missing file is the normal first start.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
@@ -572,6 +572,45 @@ impl crate::PolicyEngine {
     pub(crate) fn verify_kill_switch_admin_token(&self, token: &str) -> bool {
         self.kill_switch.verify_admin_token(token)
     }
+}
+
+/// Maximum size of a persisted kill-switch state file (64 KiB).
+///
+/// The persisted JSON holds only activation flags and short operator metadata;
+/// capping the read prevents an oversized or special file from causing OOM
+/// before the fail-closed restore path can arm the switch.
+const MAX_STATE_FILE_BYTES: u64 = 64 * 1024;
+
+fn read_state_file_bounded(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path)?;
+    if let Ok(meta) = file.metadata()
+        && meta.is_file()
+        && meta.len() > MAX_STATE_FILE_BYTES
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "kill switch state file exceeds maximum allowed size",
+        ));
+    }
+
+    let mut buf = Vec::new();
+    let limit = MAX_STATE_FILE_BYTES.saturating_add(1);
+    file.take(limit).read_to_end(&mut buf)?;
+    if buf.len() as u64 > MAX_STATE_FILE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "kill switch state file exceeds maximum allowed size",
+        ));
+    }
+
+    String::from_utf8(buf).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "kill switch state file is not valid UTF-8",
+        )
+    })
 }
 
 #[cfg(test)]
@@ -1455,6 +1494,29 @@ mod tests {
         assert!(
             fold_body.contains("|="),
             "XOR must be folded into the accumulator: {fold_body}"
+        );
+    }
+
+    #[test]
+    fn oversized_state_file_fails_closed_as_activated() {
+        let state_path = std::env::temp_dir().join(format!(
+            "jarvis_kill_switch_oversized_{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        let padding = " ".repeat((MAX_STATE_FILE_BYTES as usize) + 1);
+        std::fs::write(&state_path, format!(r#"{{"activated":false}}{padding}"#))
+            .expect("write oversized state");
+
+        let ks = KillSwitch::new("test-admin-token", Some(state_path.clone()));
+        let _ = std::fs::remove_file(&state_path);
+        assert!(
+            ks.is_activated(),
+            "oversized kill-switch state file must fail closed as activated"
+        );
+        let status = ks.status().redacted();
+        assert_eq!(
+            status.reason.as_deref(),
+            Some(status_vocabulary::REASON_STATE_UNREADABLE)
         );
     }
 }

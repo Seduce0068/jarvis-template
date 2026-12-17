@@ -157,6 +157,31 @@ fn outcome_from_wire(wire: ApprovalOutcomeWire) -> Result<ApprovalOutcome> {
 }
 
 /// HTTP client for the policy approval workflow.
+const MAX_APPROVAL_RESPONSE_BYTES: usize = 64 * 1024;
+
+async fn read_bounded_json<T: serde::de::DeserializeOwned>(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<T> {
+    if let Some(len) = response.content_length()
+        && len > max_bytes as u64
+    {
+        anyhow::bail!("approval response exceeded {max_bytes} byte limit");
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .context("reading approval response body")?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            anyhow::bail!("approval response exceeded {max_bytes} byte limit");
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&buf).context("decoding approval response JSON")
+}
+
 #[derive(Clone)]
 pub struct ApprovalClient {
     endpoint: String,
@@ -199,6 +224,7 @@ impl ApprovalClient {
         connect_timeout: Duration,
     ) -> Self {
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(request_timeout)
             .connect_timeout(connect_timeout)
             .build()
@@ -246,8 +272,7 @@ impl ApprovalClient {
         if !status.is_success() {
             anyhow::bail!("approval endpoint {} returned {}", self.endpoint, status);
         }
-        let wire: ApprovalOutcomeWire = response
-            .json()
+        let wire: ApprovalOutcomeWire = read_bounded_json(response, MAX_APPROVAL_RESPONSE_BYTES)
             .await
             .with_context(|| format!("invalid approval response from {}", self.endpoint))?;
         outcome_from_wire(wire)
@@ -797,5 +822,102 @@ mod tests {
             .await
             .expect_err("wrong token must be rejected by the policy router");
         assert!(error.to_string().contains("401"), "unexpected: {error}");
+    }
+
+    #[tokio::test]
+    async fn redirect_response_is_rejected_without_following() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let target_hit = Arc::new(AtomicBool::new(false));
+        let target_hit_clone = Arc::clone(&target_hit);
+        let target_app = axum::Router::new().route(
+            "/leak",
+            axum::routing::post(move || {
+                let target_hit_clone = Arc::clone(&target_hit_clone);
+                async move {
+                    target_hit_clone.store(true, Ordering::SeqCst);
+                    axum::Json(json!({ "decision": "approved" }))
+                }
+            }),
+        );
+        let target_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind target");
+        let target_base = format!("http://{}", target_listener.local_addr().expect("addr"));
+        tokio::spawn(async move {
+            axum::serve(target_listener, target_app)
+                .await
+                .expect("serve target");
+        });
+
+        let redirect_location = format!("{target_base}/leak");
+        let app = axum::Router::new().route(
+            "/v1/approval",
+            axum::routing::post(move || {
+                let loc = redirect_location.clone();
+                async move {
+                    (
+                        axum::http::StatusCode::TEMPORARY_REDIRECT,
+                        [(axum::http::header::LOCATION, loc)],
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("addr"));
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve");
+        });
+
+        let client = ApprovalClient::with_timeouts(
+            base,
+            Some("secret-token".into()),
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        );
+        let err = client
+            .request_approval("opencode", "execute", "tool:shell.execute", &json!({}))
+            .await
+            .expect_err("307 redirect must fail closed");
+        assert!(err.to_string().contains("307"), "unexpected: {err}");
+        assert!(
+            !target_hit.load(Ordering::SeqCst),
+            "redirect target must never be contacted"
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_response_is_rejected() {
+        let oversized = "x".repeat(MAX_APPROVAL_RESPONSE_BYTES + 128);
+        let app = axum::Router::new().route(
+            "/v1/approval",
+            axum::routing::post(move || {
+                let body = oversized.clone();
+                async move { (axum::http::StatusCode::OK, body) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("addr"));
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve");
+        });
+
+        let client = ApprovalClient::with_timeouts(
+            base,
+            None,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        );
+        let err = client
+            .request_approval("opencode", "execute", "tool:shell.execute", &json!({}))
+            .await
+            .expect_err("oversized approval response must fail closed");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("byte limit"), "unexpected: {msg}");
     }
 }

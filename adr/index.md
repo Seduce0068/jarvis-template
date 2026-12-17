@@ -15,6 +15,8 @@ JARVIS の設計決定 Records の索引です。
   — OCI 非使用・ローカル Kubuntu/systemd 運用。**Accepted**。
 - [0005-gpui-desktop-adoption.md](0005-gpui-desktop-adoption.md)
   — GPUI 承認コンソールの採用。**accepted**。
+- [0006-reframe-governance-sidecar.md](0006-reframe-governance-sidecar.md)
+  — 実体合わせの agent governance sidecar / personal agent control plane への再定義（ペルソナ非追求）。**accepted**。
 
 ## テンプレート
 

@@ -11,6 +11,23 @@ use tokio_tungstenite::tungstenite::Message;
 
 const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(60);
+const MAX_HA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+async fn read_bounded_ha_json(mut response: reqwest::Response, max_bytes: usize) -> Result<Value> {
+    if let Some(len) = response.content_length()
+        && len > max_bytes as u64
+    {
+        bail!("Home Assistant response exceeded {max_bytes} byte limit");
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            bail!("Home Assistant response exceeded {max_bytes} byte limit");
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(serde_json::from_slice(&buf)?)
+}
 
 type HomeAssistantSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -24,6 +41,7 @@ pub struct HomeAssistantClient {
 impl HomeAssistantClient {
     pub async fn new(config: &crate::config::EventConfig) -> Result<Self> {
         let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(10))
             .build()?;
 
@@ -40,10 +58,8 @@ impl HomeAssistantClient {
             .get(format!("{}/api/states/{}", self.base_url, entity_id))
             .bearer_auth(&self.token)
             .send()
-            .await?
-            .json()
             .await?;
-        Ok(resp)
+        read_bounded_ha_json(resp, MAX_HA_RESPONSE_BYTES).await
     }
 
     pub async fn call_service(&self, domain: &str, service: &str, data: Value) -> Result<Value> {
@@ -56,10 +72,8 @@ impl HomeAssistantClient {
             .bearer_auth(&self.token)
             .json(&data)
             .send()
-            .await?
-            .json()
             .await?;
-        Ok(resp)
+        read_bounded_ha_json(resp, MAX_HA_RESPONSE_BYTES).await
     }
 
     /// Listen to `state_changed` events over the Home Assistant WebSocket API.

@@ -311,12 +311,6 @@ async fn main() -> Result<()> {
         info!("approval persistence backend: in-memory (pg_url unset)");
     }
 
-    // Fail closed: non-loopback binds require approval tokens.
-    fn is_loopback_bind(addr: &str) -> bool {
-        let host = addr.rsplit(':').next().unwrap_or(addr);
-        let host = host.trim_matches(|c| c == '[' || c == ']');
-        host == "127.0.0.1" || host == "::1" || host == "localhost"
-    }
     if (!is_loopback_bind(&config.grpc_addr) || !is_loopback_bind(&config.http_addr))
         && (config.approval_api_token.is_none() && config.approval_admin_token.is_none())
     {
@@ -394,6 +388,25 @@ async fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn is_loopback_bind(addr: &str) -> bool {
+    let trimmed = addr.trim();
+    if let Ok(sock) = trimmed.parse::<std::net::SocketAddr>() {
+        return sock.ip().is_loopback();
+    }
+    if let Ok(ip) = trimmed
+        .trim_matches(|c| c == '[' || c == ']')
+        .parse::<std::net::IpAddr>()
+    {
+        return ip.is_loopback();
+    }
+    let host = if let Some(rest) = trimmed.strip_prefix('[') {
+        rest.split_once(']').map(|(h, _)| h).unwrap_or(trimmed)
+    } else {
+        trimmed.rsplit_once(':').map(|(h, _)| h).unwrap_or(trimmed)
+    };
+    host.eq_ignore_ascii_case("localhost")
 }
 
 #[cfg(test)]
@@ -743,5 +756,34 @@ mod tests {
             log.contains(APP_INFO),
             "global `info` must survive sanitization: {log}"
         );
+    }
+
+    #[test]
+    fn is_loopback_bind_parses_host_not_port() {
+        for addr in [
+            "127.0.0.1:8081",
+            "127.0.0.2:50051",
+            "[::1]:50051",
+            "localhost:8081",
+            "LOCALHOST:50051",
+            "127.0.0.1",
+            "::1",
+            "[::1]",
+        ] {
+            assert!(super::is_loopback_bind(addr), "expected loopback: {addr}");
+        }
+        for addr in [
+            "0.0.0.0:8081",
+            "[::]:50051",
+            "192.168.1.10:8081",
+            "10.0.0.1:50051",
+            "example.com:8081",
+            "",
+        ] {
+            assert!(
+                !super::is_loopback_bind(addr),
+                "expected non-loopback: {addr}"
+            );
+        }
     }
 }

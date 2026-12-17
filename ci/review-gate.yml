@@ -20,10 +20,6 @@
 # APPROVE; UNKNOWN is blocked from Stage 3 and auto-merge. No new permissions,
 # credentials, or wiring changes (P2-2 unchanged).
 # See docs/integration/remaining-tasks.md for current status and decisions.
-# 配線時の必須変更（テンプレート利用者向け）:
-# - gh pr comment / gh pr merge を含むため permissions へ pull-requests: write が必要
-# - auto-merge ジョブは read-only 方針と矛盾するため、配線前に削除/無効化するか ADR で確定する
-# - actions/* はコミット SHA へ固定する（本参照実装では未適用のものがある）
 name: JARVIS Review Flow
 
 on:
@@ -72,21 +68,22 @@ jobs:
         # 更新時は refs/tags/v4 の解決 SHA を再確認し、このコメントも更新する。
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           # Review the PR, not the default branch (workflow_dispatch fallback).
           ref: refs/pull/${{ github.event.pull_request.number || github.event.inputs.pr_number }}/head
           fetch-depth: 0
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-unknown-linux-gnu
           components: rustfmt, clippy
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
 
@@ -104,8 +101,10 @@ jobs:
 
       - name: Run gate-check
         id: gate
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
         run: |
-          bash ci/scripts/review-run.sh "/review-flow gate-check ${{ github.event.pull_request.number || github.event.inputs.pr_number }}" --json > gate-result.json
+          bash ci/scripts/review-run.sh "/review-flow gate-check $PR_NUMBER" --json > gate-result.json
           cat gate-result.json
           PASSED=$(jq -r '.passed' gate-result.json)
           SUMMARY=$(jq -c '.summary' gate-result.json)
@@ -114,7 +113,7 @@ jobs:
 
       - name: Upload gate results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gate-results
           path: gate-result.json
@@ -122,16 +121,18 @@ jobs:
 
       - name: Post gate status
         if: always() && (github.event.pull_request || github.event.inputs.pr_number)
-        run: |
-          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
-          if [ "${{ steps.gate.outputs.passed }}" = "true" ]; then
-            BODY="Review Gate: all gates passed."
-          else
-            BODY="Review Gate failed: ${{ steps.gate.outputs.summary }}"
-          fi
-          gh pr comment "$PR" --body "$BODY"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+          GATE_PASSED: ${{ steps.gate.outputs.passed }}
+          GATE_SUMMARY: ${{ steps.gate.outputs.summary }}
+        run: |
+          if [ "$GATE_PASSED" = "true" ]; then
+            BODY="Review Gate: all gates passed."
+          else
+            BODY="Review Gate failed: $GATE_SUMMARY"
+          fi
+          gh pr comment "$PR_NUMBER" --body "$BODY"
 
   # Stage 2: Cross Review (security, arch, ops)
   cross-review:
@@ -155,12 +156,13 @@ jobs:
         # 更新時は refs/tags/v4 の解決 SHA を再確認し、このコメントも更新する。
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           # Review the PR, not the default branch (workflow_dispatch fallback).
           ref: refs/pull/${{ github.event.pull_request.number || github.event.inputs.pr_number }}/head
           fetch-depth: 0
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Install OpenCode CLI
         run: |
@@ -231,7 +233,7 @@ jobs:
           fi
 
       - name: Upload review results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cross-review-results
           path: cross-review-result.md
@@ -239,16 +241,18 @@ jobs:
 
       - name: Post review summary
         if: github.event.pull_request || github.event.inputs.pr_number
-        run: |
-          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
-          gh pr comment "$PR" --body-file cross-review-result.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body-file cross-review-result.md
 
       - name: Fail on REJECT or UNKNOWN verdict
         if: steps.review.outputs.verdict == 'REJECT' || steps.review.outputs.verdict == 'UNKNOWN'
+        env:
+          REVIEW_VERDICT: ${{ steps.review.outputs.verdict }}
         run: |
-          echo "::error::Cross-review verdict is ${{ steps.review.outputs.verdict }}; blocking merge."
+          echo "::error::Cross-review verdict is ${REVIEW_VERDICT}; blocking merge."
           exit 1
 
   # Stage 3: Merge Gate (re-run gates before merge)
@@ -267,17 +271,18 @@ jobs:
         # 更新時は refs/tags/v4 の解決 SHA を再確認し、このコメントも更新する。
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           # Review the PR, not the default branch (workflow_dispatch fallback).
           ref: refs/pull/${{ github.event.pull_request.number || github.event.inputs.pr_number }}/head
           fetch-depth: 0
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-unknown-linux-gnu
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install OpenCode CLI
         run: |
@@ -285,9 +290,10 @@ jobs:
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Re-run gate-check (regression prevention)
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
         run: |
-          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
-          bash ci/scripts/review-run.sh "/review-flow gate-check $PR" --json > merge-gate-result.json
+          bash ci/scripts/review-run.sh "/review-flow gate-check $PR_NUMBER" --json > merge-gate-result.json
           PASSED=$(jq -r '.passed' merge-gate-result.json)
           if [ "$PASSED" != "true" ]; then
             echo "::error::Merge gate failed - regression detected"
@@ -313,10 +319,10 @@ jobs:
           # 仮に配線してもトップレベル permissions は read-only
           # （contents:read / pull-requests:read）であり、contents:write /
           # pull-requests:write が無いため gh pr merge は権限不足で失敗する。
-          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
-          gh pr merge "$PR" --auto --squash --delete-branch
+          gh pr merge "$PR_NUMBER" --auto --squash --delete-branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
 
   # Metrics collection
   metrics:
@@ -331,6 +337,8 @@ jobs:
         #   "backport fixes to releases-v4 (#2524)", 2026-07-16)
         # 更新時は refs/tags/v4 の解決 SHA を再確認し、このコメントも更新する。
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install OpenCode CLI
         run: |
@@ -343,7 +351,7 @@ jobs:
           cat metrics.json
 
       - name: Upload metrics
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: review-metrics
           path: metrics.json

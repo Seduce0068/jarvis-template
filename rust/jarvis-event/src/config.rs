@@ -265,7 +265,6 @@ fn reset_opencode_url_for_test() {
 
 // constant_time_eq is imported from jarvis_core (shared primitive);
 // do not fork a private copy here.
-
 /// Authorize a presented token against the configured value.
 ///
 /// A missing/blank configured token keeps the legacy unauthenticated loopback

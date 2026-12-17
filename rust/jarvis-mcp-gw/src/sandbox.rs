@@ -339,19 +339,21 @@ impl Sandbox {
     fn native_read(&self, args: &Value) -> Result<Value> {
         let path = self.resolve_path(args)?;
         let path_display = path.display().to_string();
-        let meta = client_context(std::fs::metadata(&path), format!("stat {path_display}"))?;
+        let file = client_context(std::fs::File::open(&path), format!("open {path_display}"))?;
+        let meta = client_context(file.metadata(), format!("stat {path_display}"))?;
         if meta.is_dir() {
             let message = format!("path is a directory: {path_display}");
+            return Err(client_error(message));
+        }
+        if !meta.is_file() {
+            let message = format!("path is not a regular file: {path_display}");
             return Err(client_error(message));
         }
         if meta.len() > NATIVE_MAX_OUTPUT as u64 {
             let message = format!("file too large to read ({} bytes)", meta.len());
             return Err(client_error(message));
         }
-        let content = client_context(
-            std::fs::read_to_string(&path),
-            format!("read {path_display}"),
-        )?;
+        let content = read_bounded_utf8(file, NATIVE_MAX_OUTPUT, &path_display)?;
         Ok(json!({"path": path_display, "content": content}))
     }
 
@@ -871,6 +873,35 @@ fn content_length_exceeded(len: u64, max_bytes: usize) -> bool {
 /// Decide whether an incoming body chunk has to be clipped to the remaining
 /// budget. `Some(n)` is the number of bytes to keep
 /// (`max_bytes.saturating_sub(body_len)`); `None` means the whole chunk fits.
+/// Read UTF-8 text from an open handle with a hard byte cap.
+///
+/// Checking `metadata().len()` alone leaves a TOCTOU window if the file grows
+/// after `stat`, and special files can report a length of 0. Bounding the read
+/// via `Read::take(max_bytes + 1)` guarantees memory stays capped regardless of
+/// what the underlying stream yields.
+fn read_bounded_utf8(
+    reader: impl std::io::Read,
+    max_bytes: usize,
+    path_display: &str,
+) -> Result<String> {
+    use std::io::Read as _;
+
+    let mut buf = Vec::new();
+    let limit = (max_bytes as u64).saturating_add(1);
+    client_context(
+        reader.take(limit).read_to_end(&mut buf),
+        format!("read {path_display}"),
+    )?;
+    if buf.len() > max_bytes {
+        let message = format!("file too large to read (exceeds {max_bytes} bytes)");
+        return Err(client_error(message));
+    }
+    client_context(
+        String::from_utf8(buf),
+        format!("decode UTF-8 {path_display}"),
+    )
+}
+
 fn truncation_slice(body_len: usize, chunk_len: usize, max_bytes: usize) -> Option<usize> {
     if body_len + chunk_len > max_bytes {
         Some(max_bytes.saturating_sub(body_len))
@@ -1614,5 +1645,23 @@ mod tests {
         assert_eq!(truncation_slice(100, 100, 200), None);
         assert_eq!(truncation_slice(100, 101, 200), Some(100));
         assert_eq!(truncation_slice(200, 10, 200), Some(0));
+    }
+
+    #[test]
+    fn read_bounded_utf8_enforces_exact_byte_cap_and_utf8() {
+        let exact = read_bounded_utf8(std::io::Cursor::new(b"abcd"), 4, "exact.txt")
+            .expect("exact cap should succeed");
+        assert_eq!(exact, "abcd");
+
+        let over = read_bounded_utf8(std::io::Cursor::new(b"abcde"), 4, "over.txt")
+            .expect_err("one byte over cap must be rejected");
+        assert!(over.to_string().contains("file too large"), "{over}");
+
+        let invalid_utf8 = read_bounded_utf8(std::io::Cursor::new(&[0xff, 0xfe]), 4, "bad.bin")
+            .expect_err("invalid UTF-8 must be rejected");
+        assert!(
+            invalid_utf8.to_string().contains("decode UTF-8"),
+            "{invalid_utf8}"
+        );
     }
 }

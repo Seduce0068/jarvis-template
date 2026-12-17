@@ -244,10 +244,10 @@ for wf in "${workflows[@]}"; do
         break
       fi
       # Literal substring search avoids regex-escaping the `->` separator.
-      # The char after the ref must not extend it (v1 must not match v10).
+      # The char after the ref must not extend it (v1 must not match v10, v1-beta, or v1_2).
       if [[ "$prev" == *"$ref_pattern"* ]]; then
         tail="${prev#*"$ref_pattern"}"
-        if [[ "$tail" =~ ^[^0-9A-Za-z.] ]] && [[ "$tail" =~ ([0-9a-fA-F]{40}) ]]; then
+        if [[ "$tail" =~ ^[^0-9A-Za-z._-] ]] && [[ "$tail" =~ ([0-9a-fA-F]{40}) ]]; then
           expected="${BASH_REMATCH[1]}"
           break
         fi
