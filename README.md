@@ -50,8 +50,11 @@ Git 追跡外で管理してください。
 - `LICENSE` への著作権者表示（氏名・年）と、適用ライセンスの宣言（AGPL-3.0-or-later）
 - API トークンと承認用 admin トークンの両方（admin トークン未設定時は API トークンで
   承認できる互換動作があり、自己承認を防げません。本番運用では必ず両方を設定してください）
-- ローカル運用用の systemd unit とバックアップ設定（[docs/integration/local-operations-runbook.md](docs/integration/local-operations-runbook.md)
-  および [docs/integration/backup-restore-runbook.md](docs/integration/backup-restore-runbook.md) を参照）
+- ローカル運用用の systemd unit とバックアップ設定
+  （[docs/integration/local-operations-runbook.md](docs/integration/local-operations-runbook.md)
+  および
+  [docs/integration/backup-restore-runbook.md](docs/integration/backup-restore-runbook.md)
+  を参照）
 
 ## ライセンス
 

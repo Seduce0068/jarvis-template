@@ -19,13 +19,15 @@ JARVIS のテスト仕様の索引です。
   — jarvis-context PII フィルタ・検索順序 テスト仕様。
   再帰的 redact / enabled=false / 不正パターン / reorder_by_ids。
   スコア保持（REQ-12/13: attach_scores / スコア0 とランク外の区別）。
-  /health 固定本文契約（REQ-15: `HEALTH_OK_BODY` / `HEALTH_STORE_UNAVAILABLE_BODY`、未知本文は fail-closed）。
+  /health 固定本文契約（REQ-15: `HEALTH_OK_BODY` /
+  `HEALTH_STORE_UNAVAILABLE_BODY`、未知本文は fail-closed）。
 - [test-backup.md](test-backup.md)
   — ローカルバックアップ テスト仕様。
   backup-local.sh / verify-backup.sh / install-backup-timer.sh。
 - [test-event.md](test-event.md)
   — jarvis-event Webhook・Backpressure テスト仕様。webhook ペイロード変換と bounded channel の動的試験設計。
-  /health 固定本文契約（REQ-18: `HEALTH_OK_BODY` / `HEALTH_OPENCODE_UNAVAILABLE_BODY`、未知本文は fail-closed）。
+  /health 固定本文契約（REQ-18: `HEALTH_OK_BODY` /
+  `HEALTH_OPENCODE_UNAVAILABLE_BODY`、未知本文は fail-closed）。
 - [test-ui.md](test-ui.md)
   — 承認コンソール UI テスト仕様。エラー保持 / 期限切れ強調 /
   トークンリダイレクト防止 / キーボード a11y / full args / タイムアウト。
@@ -33,5 +35,6 @@ JARVIS のテスト仕様の索引です。
 
 ## 関連
 
-- [docs/integration/evidence-regeneration.md](../docs/integration/evidence-regeneration.md): テスト仕様変更時のエビデンス再生成手順。
+- [docs/integration/evidence-regeneration.md](../docs/integration/evidence-regeneration.md):
+  テスト仕様変更時のエビデンス再生成手順。
 - [docs/integration/index.md](../docs/integration/index.md): 連携・運用ドキュメント索引。

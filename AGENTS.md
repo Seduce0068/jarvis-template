@@ -31,7 +31,8 @@ generated:
 - **Architecture:** Unified ADR at [adr/0001-unified-architecture.md](adr/0001-unified-architecture.md);
   local-only infra in [adr/0004-local-only-no-oci.md](adr/0004-local-only-no-oci.md);
   GPUI desktop UI in [adr/0005-gpui-desktop-adoption.md](adr/0005-gpui-desktop-adoption.md).
-- **Core Decision:** OpenCode V2 = Official Agent Runtime; JARVIS Rust services = Policy/MCP/Event/Context sidecars.
+- **Core Decision:** OpenCode V2 = Official Agent Runtime; JARVIS Rust services
+  = Policy/MCP/Event/Context sidecars.
 
 ## Project Structure
 
@@ -53,12 +54,16 @@ jarvis-template/
 │   ├── Cargo.toml                # gpui-pre / gpui-pre-platform / ureq
 │   └── src/                      # approvals.rs, policy_client.rs, main.rs
 ├── ci/                           # Review-flow pipeline definitions
-│   ├── review-gate.yml           # review-flow reference pipeline (not wired to Actions)
-│   └── scripts/                  # review-run.sh, secret_scan.py, check-shell.sh, check-workflow-pins.sh
+│   ├── review-gate.yml           # review-flow reference pipeline
+│   │                             # (not wired to Actions)
+│   └── scripts/                  # review-run.sh, secret_scan.py,
+│                                 # check-shell.sh, check-workflow-pins.sh
 ├── config/templates/             # Sanitized .env examples
 └── docs/                         # Architecture reports and integration docs
-    ├── architecture/             # report.md (legacy OCI reference), calc.rs, index.md
-    └── integration/              # local-operations-runbook.md, tool-matrix.md, index.md
+    ├── architecture/             # report.md (legacy OCI reference),
+    │                             # calc.rs, index.md
+    └── integration/              # local-operations-runbook.md,
+                                  # tool-matrix.md, index.md
 ```
 
 ## Development Workflows
@@ -120,7 +125,8 @@ bash ci/scripts/review-run.sh "/review-flow metrics --days 30 --json"
 # 自分の環境に合わせて用意してください（例: systemd unit の配置と再起動）。
 
 # View logs (on a deployed host)
-sudo journalctl -u jarvis-policy -u jarvis-mcp-gw -u jarvis-event -u jarvis-context -f
+sudo journalctl -u jarvis-policy -u jarvis-mcp-gw \
+  -u jarvis-event -u jarvis-context -f
 
 # Backup: ローカル専用バックアップ（ADR-0004）。
 # 設計・復旧手順は docs/integration/backup-restore-runbook.md を参照してください。
@@ -129,12 +135,12 @@ sudo journalctl -u jarvis-policy -u jarvis-mcp-gw -u jarvis-event -u jarvis-cont
 ## Key Commands
 
 | Task | Command |
-|------|---------|
-| Build all Rust services | `cd rust && cargo build --release --workspace --locked` |
-| Run tests | `cd rust && cargo test --workspace --locked` |
-| Lint | `cd rust && cargo clippy --all-targets --locked -- -D warnings -D clippy::undocumented_unsafe_blocks` |
-| Format check | `cd rust && cargo fmt --all --check` |
-| Run gate-check | `bash ci/scripts/review-run.sh "/review-flow gate-check <pr>" --json` |
+| --- | --- |
+| Build (`rust/`) | `cargo build --release --workspace --locked` |
+| Run tests (`rust/`) | `cargo test --workspace --locked` |
+| Lint (`rust/`) | `cargo clippy --all-targets --locked` (+ `-D` flags above) |
+| Format check (`rust/`) | `cargo fmt --all --check` |
+| Run gate | `ci/scripts/review-run.sh "/review-flow gate-check <pr>" --json` |
 | Run cross-review | `bash ci/scripts/review-run.sh "/cross-review"` |
 | Build/run approval UI | `make ui-build` / `make ui-run`（詳細は [ui/README.md](ui/README.md)） |
 | Verify UI gates | `make ui-test` |
@@ -146,13 +152,13 @@ sudo journalctl -u jarvis-policy -u jarvis-mcp-gw -u jarvis-event -u jarvis-cont
 ## Service Ports (localhost only, accessed via Tailscale)
 
 | Service | Port | Health Endpoint |
-|---------|------|-----------------|
-| jarvis-policy | 50051 (gRPC), 8081 (HTTP) | http://localhost:8081/health |
-| jarvis-mcp-gw | 50052 (gRPC), 8082 (HTTP) | http://localhost:8082/health |
-| jarvis-event | 50053 (gRPC), 8083 (HTTP), 8085 (webhooks) | http://localhost:8083/health |
-| jarvis-context | 50054 (gRPC), 8084 (HTTP) | http://localhost:8084/health |
-| OpenCode V2 | 49374 (Web) | http://localhost:49374 |
-| code-server | 8080 | http://localhost:8080 |
+| --- | --- | --- |
+| jarvis-policy | 50051 (gRPC), 8081 (HTTP) | <http://localhost:8081/health> |
+| jarvis-mcp-gw | 50052 (gRPC), 8082 (HTTP) | <http://localhost:8082/health> |
+| jarvis-event | 50053 (gRPC), 8083 (HTTP), 8085 (webhooks) | <http://localhost:8083/health> |
+| jarvis-context | 50054 (gRPC), 8084 (HTTP) | <http://localhost:8084/health> |
+| OpenCode V2 | 49374 (Web) | <http://localhost:49374> |
+| code-server | 8080 | <http://localhost:8080> |
 | OpenTelemetry | 4317 (gRPC), 4318 (HTTP), 13133 (health), 1777 (pprof), 55679 (zpages), 8888 (internal metrics) | [health](http://localhost:13133) |
 
 All OTLP/extension listeners bind to `127.0.0.1` in the reference setup; on a
@@ -168,13 +174,13 @@ in `config/templates/jarvis.env.example` and `config/templates/mobile.env.exampl
 ## Architecture Boundaries
 
 | Component | Responsibility | Technology |
-|-----------|----------------|------------|
-| **OpenCode V2** | Agent runtime, sessions, MCP client, model router, UI | TypeScript/Node |
-| **jarvis-policy** | Authorization (Cedar/Casbin), approval gates, kill switch | Rust |
-| **jarvis-mcp-gw** | MCP tool allowlist, native handlers + upstream MCP servers (ADR-0002) | Rust |
+| --- | --- | --- |
+| **OpenCode V2** | Agent runtime, sessions, MCP, router, UI | TS/Node |
+| **jarvis-policy** | AuthZ (Cedar/Casbin), approvals, kill switch | Rust |
+| **jarvis-mcp-gw** | MCP allowlist, native + upstream MCP (ADR-0002) | Rust |
 | **jarvis-event** | Event normalization (HA, Android, Gmail, Calendar) | Rust |
-| **jarvis-context** | Memory (PostgreSQL + Qdrant), PII filtering, prompt assembly | Rust |
-| **code-server** | Browser IDE for human development | TypeScript/Node |
+| **jarvis-context** | Memory (PG + Qdrant), PII filter, prompt | Rust |
+| **code-server** | Browser IDE for human development | TS/Node |
 
 ## Security Notes
 
