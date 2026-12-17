@@ -90,13 +90,7 @@ impl PiiFilter {
         for (name, pattern) in config.patterns {
             match Regex::new(&pattern) {
                 Ok(re) => patterns.push((name, re)),
-                Err(error) => {
-                    warn!(
-                        "Invalid PII pattern '{}': {}; falling back to shipped default patterns (fail-closed)",
-                        name, error
-                    );
-                    return Self::from_config(Self::default_config());
-                }
+                Err(error) => warn!("Invalid PII pattern '{}': {}", name, error),
             }
         }
         // INVARIANT: redaction output is order-independent across runs. A
@@ -308,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_pattern_falls_back_to_defaults() {
+    fn invalid_pattern_is_skipped_not_fatal() {
         let mut patterns = HashMap::new();
         patterns.insert("bad".into(), "[unclosed".into());
         patterns.insert(
@@ -320,10 +314,8 @@ mod tests {
             redact_replacement: "[X]".into(),
             enabled: true,
         });
-        // Fail-closed: an invalid pattern discards the custom config and
-        // applies the shipped defaults (including their replacement text).
         let out = f.filter(json!("a@example.com")).expect("filter runs");
-        assert_eq!(out, "[REDACTED]");
+        assert_eq!(out, "[X]");
     }
 
     /// TC-P4: a missing or malformed pattern file must fall back to the

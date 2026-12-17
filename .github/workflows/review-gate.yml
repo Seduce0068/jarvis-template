@@ -16,6 +16,13 @@ on:
         description: "PR number to check (read-only)"
         required: true
         type: number
+      runner:
+        description: "Execution runner (default: self-hosted)"
+        type: choice
+        default: self-hosted
+        options:
+          - self-hosted
+          - ubuntu-latest
 
 permissions:
   contents: read
@@ -28,7 +35,7 @@ concurrency:
 jobs:
   gate-check:
     name: Read-only gate check
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'self-hosted' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -42,11 +49,20 @@ jobs:
           # Review the PR head, not the default branch (manual dispatch only).
           ref: refs/pull/${{ github.event.inputs.pr_number }}/head
           fetch-depth: 0
-      - name: Confirm target PR exists (read-only)
+      - name: Confirm target PR exists (read-only) and resolve base branch
+        id: pr
         env:
           PR_NUMBER: ${{ github.event.inputs.pr_number }}
           GH_TOKEN: ${{ github.token }}
-        run: gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json number,title,state
+        run: |
+          gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json number,title,state,baseRefName
+          base_ref="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json baseRefName --jq .baseRefName)"
+          echo "base_ref=${base_ref}" >> "$GITHUB_OUTPUT"
+      - name: Install rust-script (if missing)
+        run: |
+          if ! command -v rust-script >/dev/null 2>&1; then
+            cargo install rust-script --locked
+          fi
       - name: Install cargo-audit (pinned 0.23.0)
         # ci-local runs check-dependency-audit.sh (make check-dependency-audit), which fails
         # closed with AUDIT_TOOL_MISSING when cargo-audit is absent on the
@@ -57,20 +73,13 @@ jobs:
           if ! cargo audit --version 2>/dev/null | grep -Eq '0\.23\.0([^0-9]|$)'; then
             cargo install cargo-audit --version 0.23.0 --locked
           fi
-      - name: Install rust-script (pinned 0.36.0)
-        # ci-local runs test-rust-scripts, which calls rust-script; ubuntu-latest
-        # does not ship it. Mirror ci.yml's pinned install step.
-        run: |
-          if ! rust-script --version 2>/dev/null | grep -Eq '0\.36\.0([^0-9]|$)'; then
-            cargo install rust-script --version 0.36.0 --locked
-          fi
       - name: Run repository gates locally
         # Use the repo's own verified gate suite instead of opencode/CLI.
         # This avoids OpenCode credentials entirely while still checking
         # fmt / check / test / clippy / UI / secret scan / safety guards.
-        # actions/checkout with an explicit PR-head ref does not create
-        # origin/master, so fetch it explicitly before the markdownlint gate
-        # validates MD_LINT_BASE (ci.yml uses the same pattern).
-        run: |
-          git fetch --no-tags --depth=1 origin master || true
-          MD_LINT_BASE=origin/master make ci-local
+        # R6: pass an explicit base so the markdownlint gate does not no-op on
+        # this clean PR-head checkout (ci.yml uses the same pattern). fetch-depth: 0
+        # above makes origin/master available.
+        env:
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+        run: MD_LINT_BASE="origin/${BASE_REF}" make ci-local
