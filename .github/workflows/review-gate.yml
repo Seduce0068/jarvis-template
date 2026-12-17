@@ -42,6 +42,7 @@ jobs:
           # Review the PR head, not the default branch (manual dispatch only).
           ref: refs/pull/${{ github.event.inputs.pr_number }}/head
           fetch-depth: 0
+          persist-credentials: false
       - name: Confirm target PR exists (read-only)
         env:
           PR_NUMBER: ${{ github.event.inputs.pr_number }}
@@ -72,5 +73,5 @@ jobs:
         # origin/master, so fetch it explicitly before the markdownlint gate
         # validates MD_LINT_BASE (ci.yml uses the same pattern).
         run: |
-          git fetch --no-tags --depth=1 origin master || true
-          MD_LINT_BASE=origin/master make ci-local
+          git fetch --no-tags --depth=1 origin main || true
+          MD_LINT_BASE=origin/main make ci-local
