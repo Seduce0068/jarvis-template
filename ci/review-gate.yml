@@ -100,8 +100,10 @@ jobs:
 
       - name: Run gate-check
         id: gate
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
         run: |
-          bash ci/scripts/review-run.sh "/review-flow gate-check ${{ github.event.pull_request.number || github.event.inputs.pr_number }}" --json > gate-result.json
+          bash ci/scripts/review-run.sh "/review-flow gate-check ${PR_NUMBER}" --json > gate-result.json
           cat gate-result.json
           PASSED=$(jq -r '.passed' gate-result.json)
           SUMMARY=$(jq -c '.summary' gate-result.json)
@@ -118,16 +120,18 @@ jobs:
 
       - name: Post gate status
         if: always() && (github.event.pull_request || github.event.inputs.pr_number)
-        run: |
-          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
-          if [ "${{ steps.gate.outputs.passed }}" = "true" ]; then
-            BODY="Review Gate: all gates passed."
-          else
-            BODY="Review Gate failed: ${{ steps.gate.outputs.summary }}"
-          fi
-          gh pr comment "$PR" --body "$BODY"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+          GATE_PASSED: ${{ steps.gate.outputs.passed }}
+          GATE_SUMMARY: ${{ steps.gate.outputs.summary }}
+        run: |
+          if [ "$GATE_PASSED" = "true" ]; then
+            BODY="Review Gate: all gates passed."
+          else
+            BODY="Review Gate failed: $GATE_SUMMARY"
+          fi
+          gh pr comment "$PR" --body "$BODY"
 
   # Stage 2: Cross Review (security, arch, ops)
   cross-review:
@@ -235,16 +239,18 @@ jobs:
 
       - name: Post review summary
         if: github.event.pull_request || github.event.inputs.pr_number
-        run: |
-          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
-          gh pr comment "$PR" --body-file cross-review-result.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+        run: |
+          gh pr comment "$PR" --body-file cross-review-result.md
 
       - name: Fail on REJECT or UNKNOWN verdict
         if: steps.review.outputs.verdict == 'REJECT' || steps.review.outputs.verdict == 'UNKNOWN'
+        env:
+          VERDICT: ${{ steps.review.outputs.verdict }}
         run: |
-          echo "::error::Cross-review verdict is ${{ steps.review.outputs.verdict }}; blocking merge."
+          echo "::error::Cross-review verdict is ${VERDICT}; blocking merge."
           exit 1
 
   # Stage 3: Merge Gate (re-run gates before merge)
@@ -281,8 +287,9 @@ jobs:
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Re-run gate-check (regression prevention)
+        env:
+          PR: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
         run: |
-          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
           bash ci/scripts/review-run.sh "/review-flow gate-check $PR" --json > merge-gate-result.json
           PASSED=$(jq -r '.passed' merge-gate-result.json)
           if [ "$PASSED" != "true" ]; then
@@ -304,15 +311,15 @@ jobs:
     steps:
       - name: Enable auto-merge
         if: github.event.pull_request || github.event.inputs.pr_number
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
         run: |
           # C93-R2-02: 未配線 reference のため auto-merge は実行しない。
           # 仮に配線してもトップレベル permissions は read-only
           # （contents:read / pull-requests:read）であり、contents:write /
           # pull-requests:write が無いため gh pr merge は権限不足で失敗する。
-          PR="${{ github.event.pull_request.number || github.event.inputs.pr_number }}"
           gh pr merge "$PR" --auto --squash --delete-branch
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Metrics collection
   metrics:
