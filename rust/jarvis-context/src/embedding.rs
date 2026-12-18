@@ -10,6 +10,28 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use std::time::Duration;
 
+const MAX_EMBEDDING_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+async fn read_bounded_json(mut response: reqwest::Response, max_bytes: usize) -> Result<Value> {
+    if let Some(len) = response.content_length()
+        && len > max_bytes as u64
+    {
+        anyhow::bail!("embedding response exceeded {max_bytes} byte limit");
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .context("reading embedding response")?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            anyhow::bail!("embedding response exceeded {max_bytes} byte limit");
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&buf).context("decoding embedding response")
+}
+
 #[derive(Clone)]
 pub struct EmbeddingClient {
     client: reqwest::Client,
@@ -20,6 +42,7 @@ pub struct EmbeddingClient {
 impl EmbeddingClient {
     pub fn from_config(config: &crate::config::ContextConfig) -> Result<Self> {
         let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10))
             .build()
             .context("building embedding HTTP client")?;
@@ -56,10 +79,7 @@ impl EmbeddingClient {
         if !status.is_success() {
             anyhow::bail!("embedding endpoint returned HTTP {status}");
         }
-        let body: Value = response
-            .json()
-            .await
-            .context("decoding embedding response")?;
+        let body = read_bounded_json(response, MAX_EMBEDDING_RESPONSE_BYTES).await?;
         parse_embedding_response(&body)
     }
 }

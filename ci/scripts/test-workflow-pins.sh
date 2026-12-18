@@ -303,5 +303,18 @@ check_case 'malformed-uses' "$mini_malformed" \
 check_case 'bad-usage' "$mini_record" \
   "$responses/light_ref.json" "$responses/annot_tag.json" 0 1 'BAD_USAGE' '' --offline --offline
 
+# A ref prefix must not match a hyphenated/underscored sibling record (v1 != v1-beta).
+mini_prefix="$tmp/mini_prefix"
+mkdir -p "$mini_prefix/ci/scripts" "$mini_prefix/.github/workflows"
+cp "$gate" "$mini_prefix/ci/scripts/check-workflow-pins.sh"
+cat > "$mini_prefix/.github/workflows/ci.yml" <<'EOF'
+jobs:
+  gates:
+    # refs/tags/v1-beta -> 1111111111111111111111111111111111111111
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@v1
+EOF
+check_case 'ref-prefix-does-not-match-hyphen' "$mini_prefix" \
+  "$responses/light_ref.json" "$responses/annot_tag.json" 0 1 'PIN_RECORD_MISSING'
+
 printf 'result: ok=%d fail=%d\n' "$ok" "$bad"
 [ "$bad" -eq 0 ]

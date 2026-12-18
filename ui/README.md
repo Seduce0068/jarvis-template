@@ -32,7 +32,7 @@ CI の aarch64 クロスビルドを壊さないための独立クレートで�
 ## ビルド
 
 ```bash
-cd ~/work/jarvis/jarvis/ui
+cd ui
 cargo build --locked             # 開発ビルド
 cargo build --release --locked   # リリースビルド
 cargo test --locked              # 件数は固定しない。実測は cargo test --locked の出力で確認する
@@ -47,7 +47,7 @@ cargo clippy --all-targets --locked -- \
 ## 起動
 
 ```bash
-cd ~/work/jarvis/jarvis/ui
+cd ui
 cargo run --locked
 ```
 

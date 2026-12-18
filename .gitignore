@@ -49,3 +49,6 @@ crash.log
 infra/config/bws.env
 
 *.bak-*
+
+# Serena ローカル状態（生成物）
+.serena/

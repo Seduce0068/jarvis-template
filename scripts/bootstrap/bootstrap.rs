@@ -66,8 +66,9 @@ struct Args {
 fn main() -> Result<()> {
     let args = Args::parse();
     let home = env::var_os("HOME")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .context("HOME is not set")?;
+        .context("HOME is not set or empty")?;
     let root = if args.root.as_os_str().is_empty() {
         home.join("jarvis")
     } else {
@@ -462,6 +463,7 @@ fn install_android_mcp(args: &Args, root: &Path) -> Result<()> {
             "git",
             &[
                 "clone",
+                "--",
                 "https://github.com/shizzgar/shizuku-mcp.git",
                 repo.to_str().context("repo path is not UTF-8")?,
             ],
@@ -513,6 +515,7 @@ fn executable_on_path(command: &str) -> bool {
     env::var_os("PATH")
         .into_iter()
         .flat_map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
+        .filter(|directory| !directory.as_os_str().is_empty())
         .any(|directory| is_executable_file(&directory.join(command)))
 }
 
@@ -533,16 +536,11 @@ fn is_termux() -> bool {
 }
 
 fn report_rish(dry_run: bool) -> Result<()> {
-    let candidates = [
-        env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("bin/rish"),
-        env::var_os("PREFIX")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("bin/rish"),
-    ];
+    let candidates: Vec<PathBuf> = ["HOME", "PREFIX"]
+        .into_iter()
+        .filter_map(|key| env::var_os(key).filter(|v| !v.is_empty()))
+        .map(|base| PathBuf::from(base).join("bin/rish"))
+        .collect();
     if let Some(path) = candidates.iter().find(|path| path.is_file()) {
         println!("Shizuku rish found at {}", path.display());
         if !dry_run {

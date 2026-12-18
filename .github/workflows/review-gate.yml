@@ -50,37 +50,39 @@ jobs:
           ref: refs/pull/${{ github.event.inputs.pr_number }}/head
           fetch-depth: 0
           persist-credentials: false
-      - name: Confirm target PR exists (read-only) and resolve base branch
-        id: pr
+      - name: Confirm target PR exists (read-only)
         env:
           PR_NUMBER: ${{ github.event.inputs.pr_number }}
           GH_TOKEN: ${{ github.token }}
+        run: gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json number,title,state
+      - name: Fetch base branch for incremental markdownlint
+        # Pass scoped auth via ephemeral git config so credentials are never
+        # persisted in .git/config on disk.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json number,title,state,baseRefName
-          base_ref="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json baseRefName --jq .baseRefName)"
-          echo "base_ref=${base_ref}" >> "$GITHUB_OUTPUT"
-      - name: Install rust-script (if missing)
-        run: |
-          if ! command -v rust-script >/dev/null 2>&1; then
-            cargo install rust-script --locked
-          fi
-      - name: Install cargo-audit (pinned 0.23.0)
-        # ci-local runs check-dependency-audit.sh (make check-dependency-audit), which fails
-        # closed with AUDIT_TOOL_MISSING when cargo-audit is absent on the
-        # runner. Mirror the pinned install in ci.yml's cargo-audit install step.
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=${auth_header}" \
+            fetch --no-tags --depth=1 origin master || true
+      - name: Install cargo-audit (pinned via Makefile)
+        # Single source of truth: Makefile CARGO_AUDIT_VERSION (same as ci.yml).
         # The version probe keeps this idempotent on reused runners; --locked
         # freezes the installer's transitive dependencies.
         run: |
-          if ! cargo audit --version 2>/dev/null | grep -Eq '0\.23\.0([^0-9]|$)'; then
-            cargo install cargo-audit --version 0.23.0 --locked
+          AUDIT_VERSION="$(make -s print-cargo-audit-version)"
+          AUDIT_REGEX="$(printf '%s' "$AUDIT_VERSION" | sed 's/\./\\./g')"
+          if ! cargo audit --version 2>/dev/null | grep -Eq "${AUDIT_REGEX}([^0-9]|$)"; then
+            cargo install cargo-audit --version "$AUDIT_VERSION" --locked
+          fi
+      - name: Install rust-script (pinned 0.36.0)
+        run: |
+          if ! rust-script --version 2>/dev/null | grep -Eq '0\.36\.0([^0-9]|$)'; then
+            cargo install rust-script --version 0.36.0 --locked
           fi
       - name: Run repository gates locally
         # Use the repo's own verified gate suite instead of opencode/CLI.
         # This avoids OpenCode credentials entirely while still checking
         # fmt / check / test / clippy / UI / secret scan / safety guards.
         # R6: pass an explicit base so the markdownlint gate does not no-op on
-        # this clean PR-head checkout (ci.yml uses the same pattern). fetch-depth: 0
-        # above makes origin/master available.
-        env:
-          BASE_REF: ${{ steps.pr.outputs.base_ref }}
-        run: MD_LINT_BASE="origin/${BASE_REF}" make ci-local
+        # this clean PR-head checkout (ci.yml uses the same pattern).
+        run: MD_LINT_BASE=origin/master make ci-local

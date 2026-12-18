@@ -115,3 +115,10 @@ JARVIS のデスクトップ UI として **GPUI** を採用し、第一段階�
 - `docs/integration/remaining-tasks.md`（MCP-1 承認フロー）
 - `ui/README.md`（ビルド・起動手順）
 - GPUI: <https://gpui.rs> / <https://github.com/zed-industries/zed>
+
+## 追記（2026-12-16）: gpui 0.3.0 への移行
+
+その後のマニフェスト変更により、`ui/` の依存は gpui-pre 0.3.12（Zed スナップショット）
+から crates.io の `gpui` / `gpui_platform` 0.3.0 へ移行済みです（コードも
+`gpui` / `gpui_platform` を参照）。上記の「公式 gpui 未提供」という前提は
+現行マニフェストでは解消されています。

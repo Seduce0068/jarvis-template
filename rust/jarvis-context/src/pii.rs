@@ -19,6 +19,44 @@ pub(crate) const MAX_DEPTH: usize = 128;
 /// Fixed-vocabulary depth rejection. Never carries any part of the value.
 const DEPTH_LIMIT_MESSAGE: &str = "value nesting exceeds the PII redaction depth bound";
 
+/// Maximum size of a PII pattern TOML config file (1 MiB).
+///
+/// Caps file reads before TOML parsing so a corrupt, oversized, or special file
+/// falls back cleanly to the shipped default patterns instead of exhausting memory.
+const MAX_PII_CONFIG_BYTES: u64 = 1024 * 1024;
+
+async fn read_pii_config_bounded(path: &str) -> std::io::Result<String> {
+    use tokio::io::AsyncReadExt;
+
+    let file = tokio::fs::File::open(path).await?;
+    if let Ok(meta) = file.metadata().await
+        && meta.is_file()
+        && meta.len() > MAX_PII_CONFIG_BYTES
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "PII config file exceeds maximum allowed size",
+        ));
+    }
+
+    let mut buf = Vec::new();
+    let limit = MAX_PII_CONFIG_BYTES.saturating_add(1);
+    file.take(limit).read_to_end(&mut buf).await?;
+    if buf.len() as u64 > MAX_PII_CONFIG_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "PII config file exceeds maximum allowed size",
+        ));
+    }
+
+    String::from_utf8(buf).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "PII config file is not valid UTF-8",
+        )
+    })
+}
+
 /// Reject mistyped keys instead of letting `toml::from_str` silently ignore
 /// them. Without this, a typo such as `patern` instead of `patterns` parses
 /// successfully and quietly drops the intended PII patterns; the caller then
@@ -45,7 +83,7 @@ impl PiiFilter {
         // indistinguishable from a valid one that simply happened to use the
         // defaults. Log loudly and keep the fail-closed fallback (redaction on,
         // shipped patterns) so an invalid config cannot disable PII filtering.
-        let content = match tokio::fs::read_to_string(&config.pii_patterns_path).await {
+        let content = match read_pii_config_bounded(&config.pii_patterns_path).await {
             Ok(content) => content,
             Err(error) => {
                 warn!(
@@ -90,7 +128,13 @@ impl PiiFilter {
         for (name, pattern) in config.patterns {
             match Regex::new(&pattern) {
                 Ok(re) => patterns.push((name, re)),
-                Err(error) => warn!("Invalid PII pattern '{}': {}", name, error),
+                Err(error) => {
+                    warn!(
+                        "Invalid PII pattern '{}': {}; falling back to shipped default patterns (fail-closed)",
+                        name, error
+                    );
+                    return Self::from_config(Self::default_config());
+                }
             }
         }
         // INVARIANT: redaction output is order-independent across runs. A
@@ -302,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_pattern_is_skipped_not_fatal() {
+    fn invalid_pattern_falls_back_to_defaults() {
         let mut patterns = HashMap::new();
         patterns.insert("bad".into(), "[unclosed".into());
         patterns.insert(
@@ -315,7 +359,7 @@ mod tests {
             enabled: true,
         });
         let out = f.filter(json!("a@example.com")).expect("filter runs");
-        assert_eq!(out, "[X]");
+        assert_eq!(out, "[REDACTED]");
     }
 
     /// TC-P4: a missing or malformed pattern file must fall back to the
@@ -954,6 +998,35 @@ k0lM0nO0pQ0rS0tU0vW0xY0z";
         assert!(
             !rendered.contains(&probe_value),
             "sensitive token leaked: {rendered}"
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_pii_config_falls_back_to_shipped_defaults() {
+        let path = std::env::temp_dir().join(format!(
+            "jarvis_oversized_pii_{}.toml",
+            uuid::Uuid::new_v4()
+        ));
+        let padding = "#".repeat((MAX_PII_CONFIG_BYTES as usize) + 1);
+        std::fs::write(
+            &path,
+            format!("enabled = false\nredact_replacement = \"\"\n[patterns]\n{padding}\n"),
+        )
+        .expect("write oversized pii config");
+
+        let cfg = crate::config::ContextConfig {
+            pii_patterns_path: path.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+
+        let filter = PiiFilter::new(&cfg).await.expect("fail-closed fallback");
+        let _ = std::fs::remove_file(&path);
+        let out = filter
+            .filter(json!({ "contact": "user@example.com" }))
+            .expect("filter runs");
+        assert!(
+            !out.to_string().contains("user@example.com"),
+            "oversized config must fail closed to shipped default patterns: {out}"
         );
     }
 }
