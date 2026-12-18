@@ -25,9 +25,10 @@ jobs:
     # 付け替え、破壊的変更は v2 を切る方針）。タグ自体は可変なので、監査用に
     # 現行の解決先をここへ記録する。
     # 2026-12-18 確認: refs/tags/v1 -> c81d5faf4054afa78817fcbdd85e2e71b3c25ea3
-    #   (Seduce0068/workflows, commit "fix(rust-gates): skip rustup network install
-    #   on self-hosted when toolchain is preinstalled (#16)", 2026-12-17)。旧 v1 は
-    #   460a8f4 (2026-12-13) / 9d1277e (同PR head・tree同一) / e2da74e (2026-12-10) /
+    #   (Seduce0068/workflows, commit "fix(rust-gates): skip rustup network
+    #   install on self-hosted when toolchain is preinstalled (#16)",
+    #   2026-12-17)。旧 v1 は 460a8f4 (2026-12-13, PR #6) / 9d1277e
+    #   (同PR head・tree同一) / e2da74e (2026-12-10) /
     #   be00108 (v1-pre-move-20261210 タグとして退避)
     # 再確認: `bash ci/scripts/check-workflow-pins.sh`（make check-workflow-pins、
     # make ci-local、および下記 extra_gates）が直近コメントの記録 SHA と
