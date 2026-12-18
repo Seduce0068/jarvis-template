@@ -75,20 +75,31 @@ if [ "${#workflows[@]}" -eq 0 ]; then
   exit 1
 fi
 
-auth_args=()
+auth_token=""
 if [ -n "${GITHUB_TOKEN-}" ]; then
-  auth_args=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  auth_token="$(printf '%s' "${GITHUB_TOKEN}" | tr -d '\r\n')"
 elif [ -n "${GH_TOKEN-}" ]; then
-  auth_args=(-H "Authorization: Bearer ${GH_TOKEN}")
+  auth_token="$(printf '%s' "${GH_TOKEN}" | tr -d '\r\n')"
 fi
+
+curl_api() {
+  # Pass optional Bearer token via curl stdin config (`-K -`) so it never
+  # appears in /proc/<pid>/cmdline or on disk in a temporary file.
+  if [ -n "$auth_token" ]; then
+    printf 'header = "Authorization: Bearer %s"\n' "$auth_token" | \
+      curl -K - "$@"
+  else
+    curl "$@"
+  fi
+}
 
 api_get() {
   # stdout: response body; return: curl status. Errors are suppressed so only
   # the fixed vocabulary above reaches stderr from the callers.
-  curl -fsSL --connect-timeout 10 --max-time 30 \
+  curl_api -fsSL --connect-timeout 10 --max-time 30 \
     -H 'Accept: application/vnd.github+json' \
     -H 'X-GitHub-Api-Version: 2022-11-28' \
-    "${auth_args[@]}" "$1" 2>/dev/null
+    "$1" 2>/dev/null
 }
 
 api_ref_get() {
@@ -98,10 +109,9 @@ api_ref_get() {
   # printed, and the status alone drives the tag -> branch fallback in the
   # caller. Network failures still propagate their curl rc unchanged.
   local raw code body
-  raw="$(curl -sSL --connect-timeout 10 --max-time 30 \
+  raw="$(curl_api -sSL --connect-timeout 10 --max-time 30 \
     -H 'Accept: application/vnd.github+json' \
     -H 'X-GitHub-Api-Version: 2022-11-28' \
-    "${auth_args[@]}" \
     -w '\n%{http_code}' \
     "$1" 2>/dev/null)" || return $?
   code="${raw##*$'\n'}"

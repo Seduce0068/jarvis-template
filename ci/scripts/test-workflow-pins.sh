@@ -65,6 +65,12 @@ done
 if [ -n "${STUB_LOG:-}" ]; then
   printf '%s\n' "$url" >> "$STUB_LOG"
 fi
+if [ -n "${STUB_ARGV_LOG:-}" ]; then
+  printf '%s\n' "$@" >> "$STUB_ARGV_LOG"
+fi
+if [ -n "${STUB_STDIN_LOG:-}" ]; then
+  cat >> "$STUB_STDIN_LOG"
+fi
 if [ "${STUB_RC:-0}" != '0' ]; then
   exit "$STUB_RC"
 fi
@@ -315,6 +321,21 @@ jobs:
 EOF
 check_case 'ref-prefix-does-not-match-hyphen' "$mini_prefix" \
   "$responses/light_ref.json" "$responses/annot_tag.json" 0 1 'PIN_RECORD_MISSING'
+
+# Auth token must be passed via curl stdin config (`-K -`), never on argv.
+argv_log="$tmp/curl-argv.log"
+stdin_log="$tmp/curl-stdin.log"
+: > "$argv_log"
+: > "$stdin_log"
+auth_rc=0
+env -u GH_TOKEN   GITHUB_TOKEN='dummy-test-placeholder'   PATH="$stub_bin:$PATH"   STUB_REF_BODY="$responses/light_ref.json"   STUB_TAG_BODY="$responses/annot_tag.json"   STUB_LOG="$curl_log"   STUB_ARGV_LOG="$argv_log"   STUB_STDIN_LOG="$stdin_log"   bash "$mini_record/ci/scripts/check-workflow-pins.sh" >/dev/null 2>&1 || auth_rc=$?
+if [ "$auth_rc" -eq 0 ]   && grep -Fxq -- '-K' "$argv_log"   && ! grep -Fq -- 'dummy-test-placeholder' "$argv_log"   && grep -Fq -- 'header = "Authorization: Bearer dummy-test-placeholder"' "$stdin_log"; then
+  printf 'PASS: auth-token-via-stdin-config\n'
+  ok=$((ok+1))
+else
+  printf 'FAIL: auth-token-via-stdin-config (rc=%d)\n' "$auth_rc"
+  bad=$((bad+1))
+fi
 
 printf 'result: ok=%d fail=%d\n' "$ok" "$bad"
 [ "$bad" -eq 0 ]
