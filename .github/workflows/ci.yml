@@ -35,8 +35,8 @@ jobs:
     # GitHub API の現行 SHA を照合し、タグの付け替えを fail-closed で検知する。
     # オフライン時は未検証警告のみ。タグを付け替える場合は上の記録 SHA も
     # 同じコミットで更新すること。
-    # §5 の方針に従い `uses:` 自体は SHA 固定にせず v1 タグを維持する。
-    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@v1
+    # 2026-12-19: Wave 23A SHA ピン留め方針に従い、現行 v1 解決先コミット SHA へ固定。
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@c81d5faf4054afa78817fcbdd85e2e71b3c25ea3 # v1
     with:
       # aws-lc-sys（rustls の aws-lc-rs バックエンドが依存）のビルドに cmake が必要。
       # shellcheck は ci/scripts/check-shell.sh extra_gate で使用する。
