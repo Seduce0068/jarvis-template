@@ -91,18 +91,30 @@ impl AllowList {
     }
 
     pub fn check(&self, tool: &str) -> Result<()> {
-        if !self.tools.read().unwrap().contains(tool) {
+        if !self
+            .tools
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(tool)
+        {
             return Err(crate::error::McpGatewayError::NotAllowed(tool.into()).into());
         }
         Ok(())
     }
 
     pub fn get_config(&self, tool: &str) -> Option<AllowedTool> {
-        self.tool_configs.read().unwrap().get(tool).cloned()
+        self.tool_configs
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(tool)
+            .cloned()
     }
 
     pub fn is_principal_allowed(&self, principal: &str) -> bool {
-        self.allowed_principals.read().unwrap().contains(principal)
+        self.allowed_principals
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(principal)
     }
 
     /// Tools `principal` may call: the principal must be admitted, and each
@@ -117,7 +129,7 @@ impl AllowList {
         let mut tools: Vec<AllowedTool> = self
             .tool_configs
             .read()
-            .unwrap()
+            .unwrap_or_else(|p| p.into_inner())
             .values()
             .filter(|tool| {
                 tool.allowed_principals
@@ -138,10 +150,13 @@ impl AllowList {
     /// changes through the config file / restart path instead.
     #[cfg(test)]
     pub fn add_tool(&self, tool: AllowedTool) {
-        self.tools.write().unwrap().insert(tool.name.clone());
+        self.tools
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(tool.name.clone());
         self.tool_configs
             .write()
-            .unwrap()
+            .unwrap_or_else(|p| p.into_inner())
             .insert(tool.name.clone(), tool);
     }
 
@@ -149,8 +164,14 @@ impl AllowList {
     /// not part of the production API.
     #[cfg(test)]
     pub fn remove_tool(&self, tool: &str) {
-        self.tools.write().unwrap().remove(tool);
-        self.tool_configs.write().unwrap().remove(tool);
+        self.tools
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(tool);
+        self.tool_configs
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(tool);
     }
 }
 
@@ -431,5 +452,23 @@ requires_approval = false
         allowlist.remove_tool("new.tool");
         assert!(allowlist.check("new.tool").is_err());
         assert!(allowlist.get_config("new.tool").is_none());
+    }
+
+    #[test]
+    fn poisoned_locks_recover_without_panicking() {
+        let allowlist = std::sync::Arc::new(AllowList {
+            tools: std::sync::RwLock::new(HashSet::from(["fs.read".to_owned()])),
+            tool_configs: std::sync::RwLock::new(std::collections::HashMap::new()),
+            allowed_principals: std::sync::RwLock::new(HashSet::from(["alice".to_owned()])),
+        });
+        let clone = std::sync::Arc::clone(&allowlist);
+        let _ = std::thread::spawn(move || {
+            let _guard = clone.tools.write().unwrap();
+            panic!("poison tools lock");
+        })
+        .join();
+
+        assert!(allowlist.check("fs.read").is_ok());
+        assert!(allowlist.is_principal_allowed("alice"));
     }
 }

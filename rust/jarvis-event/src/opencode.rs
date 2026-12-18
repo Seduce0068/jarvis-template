@@ -25,13 +25,47 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tracing::info;
 
+const MAX_OPENCODE_ERROR_BYTES: usize = 64 * 1024;
+const MAX_OPENCODE_SESSION_BYTES: usize = 1024 * 1024;
+
+async fn read_bounded_bytes(mut response: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>> {
+    if let Some(len) = response.content_length()
+        && len > max_bytes as u64
+    {
+        bail!("OpenCode response exceeded {max_bytes} byte limit");
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .context("reading OpenCode response")?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            bail!("OpenCode response exceeded {max_bytes} byte limit");
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+async fn count_bounded_error_bytes(mut response: reqwest::Response, max_bytes: usize) -> usize {
+    let mut total = 0usize;
+    while let Ok(Some(chunk)) = response.chunk().await {
+        total = total.saturating_add(chunk.len());
+        if total >= max_bytes {
+            return max_bytes;
+        }
+    }
+    total
+}
+
 /// Summarize a failed upstream HTTP call without echoing its response body.
 ///
 /// Upstream bodies can contain tokens, prompts or other secret-bearing text.
 /// Following the `safe_error_summary()` convention in `jarvis-mcp-gw`, keep
 /// only structural metadata (status, coarse kind, byte length) so operators can
 /// triage failures without a disclosure channel into logs.
-fn upstream_error_summary(status: reqwest::StatusCode, body: &str) -> String {
+fn upstream_error_summary_bytes(status: reqwest::StatusCode, body_bytes: usize) -> String {
     let kind = if status.is_client_error() {
         "client_error"
     } else if status.is_server_error() {
@@ -40,8 +74,12 @@ fn upstream_error_summary(status: reqwest::StatusCode, body: &str) -> String {
         "unexpected_status"
     };
     let status_code = status.as_u16();
-    let body_bytes = body.len();
     format!("upstream=opencode, status={status_code}, kind={kind}, bytes={body_bytes}")
+}
+
+#[cfg(test)]
+fn upstream_error_summary(status: reqwest::StatusCode, body: &str) -> String {
+    upstream_error_summary_bytes(status, body.len())
 }
 
 pub struct OpenCodeClient {
@@ -60,6 +98,7 @@ impl OpenCodeClient {
             headers.insert(reqwest::header::AUTHORIZATION, value);
         }
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .default_headers(headers)
             .timeout(Duration::from_secs(30))
             .build()
@@ -106,10 +145,10 @@ impl OpenCodeClient {
                 Ok(())
             }
             status => {
-                let body = response.text().await.unwrap_or_default();
+                let bytes = count_bounded_error_bytes(response, MAX_OPENCODE_ERROR_BYTES).await;
                 bail!(
                     "OpenCode rejected the event prompt ({})",
-                    upstream_error_summary(status, &body)
+                    upstream_error_summary_bytes(status, bytes)
                 );
             }
         }
@@ -125,10 +164,10 @@ impl OpenCodeClient {
             .context("retrying event prompt on OpenCode")?;
         let status = response.status();
         if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
+            let bytes = count_bounded_error_bytes(response, MAX_OPENCODE_ERROR_BYTES).await;
             bail!(
                 "OpenCode rejected the event prompt ({})",
-                upstream_error_summary(status, &body)
+                upstream_error_summary_bytes(status, bytes)
             );
         }
         Ok(())
@@ -154,17 +193,16 @@ impl OpenCodeClient {
 
         let status = response.status();
         if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
+            let bytes = count_bounded_error_bytes(response, MAX_OPENCODE_ERROR_BYTES).await;
             bail!(
                 "OpenCode session creation failed ({})",
-                upstream_error_summary(status, &body)
+                upstream_error_summary_bytes(status, bytes)
             );
         }
 
-        let body: Value = response
-            .json()
-            .await
-            .context("decoding OpenCode session response")?;
+        let raw = read_bounded_bytes(response, MAX_OPENCODE_SESSION_BYTES).await?;
+        let body: Value =
+            serde_json::from_slice(&raw).context("decoding OpenCode session response")?;
         let id = body["data"]["id"]
             .as_str()
             .context("OpenCode session response is missing data.id")?

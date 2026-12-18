@@ -20,6 +20,9 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 /// Maximum bytes returned by a native read/git handler.
 const NATIVE_MAX_OUTPUT: usize = 1024 * 1024;
 
+/// Maximum directory entries returned by `filesystem.list`.
+const NATIVE_LIST_MAX_ENTRIES: usize = 5_000;
+
 /// Tool names served by the native Rust handlers.
 ///
 /// Also consulted by runtime upstream registration: an untrusted
@@ -213,7 +216,14 @@ impl Sandbox {
                 self.native_git(&args, tool_config, &["status", "--porcelain"])
                     .await
             }
-            "git.diff" => self.native_git(&args, tool_config, &["diff"]).await,
+            "git.diff" => {
+                self.native_git(
+                    &args,
+                    tool_config,
+                    &["diff", "--no-ext-diff", "--no-textconv"],
+                )
+                .await
+            }
             "web.fetch" => self.native_web_fetch(&args, tool_config).await,
             other => Err(client_error(format!(
                 "no native handler for tool '{other}'; register an upstream MCP server for it"
@@ -339,44 +349,33 @@ impl Sandbox {
     fn native_read(&self, args: &Value) -> Result<Value> {
         let path = self.resolve_path(args)?;
         let path_display = path.display().to_string();
-        let meta = client_context(std::fs::metadata(&path), format!("stat {path_display}"))?;
+        let file = client_context(std::fs::File::open(&path), format!("open {path_display}"))?;
+        let meta = client_context(file.metadata(), format!("stat {path_display}"))?;
         if meta.is_dir() {
             let message = format!("path is a directory: {path_display}");
+            return Err(client_error(message));
+        }
+        if !meta.is_file() {
+            let message = format!("path is not a regular file: {path_display}");
             return Err(client_error(message));
         }
         if meta.len() > NATIVE_MAX_OUTPUT as u64 {
             let message = format!("file too large to read ({} bytes)", meta.len());
             return Err(client_error(message));
         }
-        let content = client_context(
-            std::fs::read_to_string(&path),
-            format!("read {path_display}"),
-        )?;
+        let content = read_bounded_utf8(file, NATIVE_MAX_OUTPUT, &path_display)?;
         Ok(json!({"path": path_display, "content": content}))
     }
 
     fn native_list(&self, args: &Value) -> Result<Value> {
         let path = self.resolve_path(args)?;
         let path_display = path.display().to_string();
-        let mut entries = Vec::new();
-        let dir = client_context(std::fs::read_dir(&path), format!("read_dir {path_display}"))?;
-        for entry in dir {
-            let entry = entry.map_err(|err| client_error(err.to_string()))?;
-            let file_type = entry
-                .file_type()
-                .map_err(|err| client_error(err.to_string()))?;
-            entries.push(json!({
-                "name": entry.file_name().to_string_lossy(),
-                "type": if file_type.is_dir() { "dir" } else { "file" },
-            }));
-        }
-        entries.sort_by(|a, b| {
-            a["name"]
-                .as_str()
-                .unwrap_or("")
-                .cmp(b["name"].as_str().unwrap_or(""))
-        });
-        Ok(json!({"path": path_display, "entries": entries}))
+        let (entries, truncated) = list_dir_bounded(&path, NATIVE_LIST_MAX_ENTRIES)?;
+        Ok(json!({
+            "path": path_display,
+            "entries": entries,
+            "truncated": truncated,
+        }))
     }
 
     async fn native_git(
@@ -388,7 +387,21 @@ impl Sandbox {
         let path = self.resolve_path(args)?;
         let timeout = Duration::from_millis(tool_config.timeout_ms);
         let mut cmd = Command::new("git");
-        cmd.arg("-C").arg(&path).args(git_args);
+        // Disable config-driven command execution (fsmonitor, external diff,
+        // pager) so a repository with an untrusted `.git/config` cannot execute
+        // arbitrary commands during read-only status/diff inspection.
+        cmd.arg("-C")
+            .arg(&path)
+            .args([
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "diff.external=",
+                "-c",
+                "core.pager=cat",
+                "--no-pager",
+            ])
+            .args(git_args);
         // P0-5: do not leak service secrets (BWS_ACCESS_TOKEN) to children.
         crate::subprocess::apply_minimal_env(&mut cmd);
         // (b) A dropped `Child` does not terminate its process in tokio 1.x.
@@ -514,6 +527,34 @@ impl Sandbox {
         Self::reject_sensitive_path(&resolved)?;
         Ok(resolved)
     }
+}
+
+fn list_dir_bounded(path: &Path, max_entries: usize) -> Result<(Vec<Value>, bool)> {
+    let path_display = path.display().to_string();
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    let dir = client_context(std::fs::read_dir(path), format!("read_dir {path_display}"))?;
+    for entry in dir {
+        if entries.len() >= max_entries {
+            truncated = true;
+            break;
+        }
+        let entry = entry.map_err(|err| client_error(err.to_string()))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|err| client_error(err.to_string()))?;
+        entries.push(json!({
+            "name": entry.file_name().to_string_lossy(),
+            "type": if file_type.is_dir() { "dir" } else { "file" },
+        }));
+    }
+    entries.sort_by(|a, b| {
+        a["name"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["name"].as_str().unwrap_or(""))
+    });
+    Ok((entries, truncated))
 }
 
 fn web_max_bytes(args: &Value) -> usize {
@@ -690,6 +731,9 @@ fn is_public_ip(ip: &std::net::IpAddr) -> bool {
         if a == 203 && b == 0 && c == 113 {
             return false;
         }
+        if a == 198 && b == 51 && c == 100 {
+            return false;
+        }
         true
     }
 
@@ -705,16 +749,50 @@ fn is_public_ip(ip: &std::net::IpAddr) -> bool {
             }
             if s[0] & 0xfe00 == 0xfc00 {
                 return false;
-            } // unique local
+            } // unique local fc00::/7
             if s[0] & 0xffc0 == 0xfe80 {
                 return false;
-            } // link local
+            } // link local fe80::/10
             if s[0] == 0x2001 && s[1] == 0x0db8 {
                 return false;
-            } // documentation
+            } // documentation 2001:db8::/32
+            if s[0] & 0xff00 == 0xff00 {
+                return false;
+            } // multicast ff00::/8
+            if s[0] & 0xffc0 == 0xfec0 {
+                return false;
+            } // site-local fec0::/10 (deprecated)
+            if s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0 {
+                return false;
+            } // discard-only 100::/64
             if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0xffff {
                 return false;
-            }
+            } // IPv4-mapped ::ffff:0:0/96
+            if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0xffff && s[5] == 0 {
+                return false;
+            } // IPv4-translated ::ffff:0:0:0/96
+            if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
+                return false;
+            } // deprecated IPv4-compatible ::/96
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0
+            {
+                return false;
+            } // NAT64 well-known 64:ff9b::/96
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001 {
+                return false;
+            } // NAT64 local-use 64:ff9b:1::/48
+            if s[0] == 0x2002 {
+                return false;
+            } // 6to4 2002::/16
+            if s[0] == 0x2001 && s[1] == 0 {
+                return false;
+            } // Teredo 2001::/32
+            if s[0] == 0x2001 && s[1] == 0x0002 && s[2] == 0 {
+                return false;
+            } // Benchmarking 2001:2::/48
+            if s[0] == 0x2001 && (s[1] & 0xfff0) == 0x0020 {
+                return false;
+            } // ORCHIDv2 2001:20::/28
             true
         }
     }
@@ -859,6 +937,35 @@ fn content_length_exceeded(len: u64, max_bytes: usize) -> bool {
 /// Decide whether an incoming body chunk has to be clipped to the remaining
 /// budget. `Some(n)` is the number of bytes to keep
 /// (`max_bytes.saturating_sub(body_len)`); `None` means the whole chunk fits.
+/// Read UTF-8 text from an open handle with a hard byte cap.
+///
+/// Checking `metadata().len()` alone leaves a TOCTOU window if the file grows
+/// after `stat`, and special files can report a length of 0. Bounding the read
+/// via `Read::take(max_bytes + 1)` guarantees memory stays capped regardless of
+/// what the underlying stream yields.
+fn read_bounded_utf8(
+    reader: impl std::io::Read,
+    max_bytes: usize,
+    path_display: &str,
+) -> Result<String> {
+    use std::io::Read as _;
+
+    let mut buf = Vec::new();
+    let limit = (max_bytes as u64).saturating_add(1);
+    client_context(
+        reader.take(limit).read_to_end(&mut buf),
+        format!("read {path_display}"),
+    )?;
+    if buf.len() > max_bytes {
+        let message = format!("file too large to read (exceeds {max_bytes} bytes)");
+        return Err(client_error(message));
+    }
+    client_context(
+        String::from_utf8(buf),
+        format!("decode UTF-8 {path_display}"),
+    )
+}
+
 fn truncation_slice(body_len: usize, chunk_len: usize, max_bytes: usize) -> Option<usize> {
     if body_len + chunk_len > max_bytes {
         Some(max_bytes.saturating_sub(body_len))
@@ -912,9 +1019,13 @@ mod tests {
             "192.88.99.1",
             "198.18.0.1",
             "240.0.0.1",
+            "198.51.100.1",
             "::1",
             "fc00::1",
             "fe80::1",
+            "ff02::1",
+            "fec0::1",
+            "100::1",
         ] {
             assert!(
                 !is_public_ip(&ip.parse::<IpAddr>().unwrap()),
@@ -927,6 +1038,29 @@ mod tests {
                 "{ip} should be allowed"
             );
         }
+    }
+
+    #[test]
+    fn blocks_ipv6_special_purpose_ssrf_ranges() {
+        use std::net::IpAddr;
+        for ip in [
+            "64:ff9b::127.0.0.1", // NAT64 well-known
+            "64:ff9b:1::1",       // NAT64 local-use
+            "::ffff:0:127.0.0.1", // IPv4-translated
+            "::127.0.0.1",        // deprecated IPv4-compatible
+            "2002:7f00:0001::1",  // 6to4
+            "2001::1",            // Teredo
+            "2001:2::1",          // Benchmarking
+            "2001:20::1",         // ORCHIDv2
+        ] {
+            assert!(
+                !is_public_ip(&ip.parse::<IpAddr>().unwrap()),
+                "special-purpose IPv6 {ip} should be blocked"
+            );
+        }
+        assert!(is_public_ip(
+            &"2001:4860:4860::8888".parse::<IpAddr>().unwrap()
+        ));
     }
 
     /// (a) The IPv4-mapped form must inherit the same `is_global()` verdict as
@@ -1386,6 +1520,68 @@ mod tests {
             .collect();
         assert!(names.contains(&"hello.txt"));
         assert!(names.contains(&"sub"));
+        assert_eq!(out["truncated"], false);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn list_dir_bounded_caps_entries_and_flags_truncation() {
+        let (base, _sandbox) = fixture();
+        std::fs::write(base.join("a.txt"), b"a").unwrap();
+        std::fs::write(base.join("b.txt"), b"b").unwrap();
+        std::fs::write(base.join("c.txt"), b"c").unwrap();
+        let (entries, truncated) = list_dir_bounded(&base, 2).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(truncated);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    async fn run_git_setup(dir: &Path, args: &[&str]) {
+        let mut cmd = Command::new("git");
+        crate::subprocess::apply_minimal_env(&mut cmd);
+        let status = cmd
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .await
+            .expect("spawn git setup");
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    #[tokio::test]
+    async fn native_git_ignores_malicious_diff_external_config() {
+        let (base, sandbox) = fixture();
+        let marker = base.join("pwned.marker");
+
+        run_git_setup(&base, &["init", "-q"]).await;
+        run_git_setup(&base, &["config", "user.email", "test@example.com"]).await;
+        run_git_setup(&base, &["config", "user.name", "Test"]).await;
+        run_git_setup(&base, &["add", "hello.txt"]).await;
+        run_git_setup(&base, &["commit", "-q", "-m", "init"]).await;
+
+        let ext_cmd = format!("touch {}", marker.display());
+        run_git_setup(&base, &["config", "diff.external", &ext_cmd]).await;
+        std::fs::write(base.join("hello.txt"), b"changed content").unwrap();
+
+        let out = sandbox
+            .execute(
+                "git.diff",
+                json!({"path": "."}),
+                &allowed("git.diff", 5_000),
+            )
+            .await
+            .expect("git.diff should succeed safely");
+        assert!(
+            out["stdout"]
+                .as_str()
+                .unwrap_or("")
+                .contains("changed content"),
+            "expected built-in diff output, got: {out}"
+        );
+        assert!(
+            !marker.exists(),
+            "malicious diff.external must not execute during git.diff"
+        );
         let _ = std::fs::remove_dir_all(base);
     }
 
@@ -1598,5 +1794,23 @@ mod tests {
         assert_eq!(truncation_slice(100, 100, 200), None);
         assert_eq!(truncation_slice(100, 101, 200), Some(100));
         assert_eq!(truncation_slice(200, 10, 200), Some(0));
+    }
+
+    #[test]
+    fn read_bounded_utf8_enforces_exact_byte_cap_and_utf8() {
+        let exact = read_bounded_utf8(std::io::Cursor::new(b"abcd"), 4, "exact.txt")
+            .expect("exact cap should succeed");
+        assert_eq!(exact, "abcd");
+
+        let over = read_bounded_utf8(std::io::Cursor::new(b"abcde"), 4, "over.txt")
+            .expect_err("one byte over cap must be rejected");
+        assert!(over.to_string().contains("file too large"), "{over}");
+
+        let invalid_utf8 = read_bounded_utf8(std::io::Cursor::new(&[0xff, 0xfe]), 4, "bad.bin")
+            .expect_err("invalid UTF-8 must be rejected");
+        assert!(
+            invalid_utf8.to_string().contains("decode UTF-8"),
+            "{invalid_utf8}"
+        );
     }
 }

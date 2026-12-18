@@ -11,6 +11,44 @@ use tokio_tungstenite::tungstenite::Message;
 
 const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(60);
+const MAX_HA_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ANDROID_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+fn validate_path_segment(label: &str, value: &str) -> Result<()> {
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value.contains('/')
+        || value.contains('\\')
+        || value.contains('?')
+        || value.contains('#')
+        || value.contains('%')
+        || value.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        bail!("invalid {label} path segment");
+    }
+    Ok(())
+}
+
+async fn read_bounded_json(
+    source: &str,
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Value> {
+    if let Some(len) = response.content_length()
+        && len > max_bytes as u64
+    {
+        bail!("{source} response exceeded {max_bytes} byte limit");
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            bail!("{source} response exceeded {max_bytes} byte limit");
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(serde_json::from_slice(&buf)?)
+}
 
 type HomeAssistantSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -24,6 +62,7 @@ pub struct HomeAssistantClient {
 impl HomeAssistantClient {
     pub async fn new(config: &crate::config::EventConfig) -> Result<Self> {
         let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(10))
             .build()?;
 
@@ -35,18 +74,19 @@ impl HomeAssistantClient {
     }
 
     pub async fn get_state(&self, entity_id: &str) -> Result<Value> {
+        validate_path_segment("entity_id", entity_id)?;
         let resp = self
             .client
             .get(format!("{}/api/states/{}", self.base_url, entity_id))
             .bearer_auth(&self.token)
             .send()
-            .await?
-            .json()
             .await?;
-        Ok(resp)
+        read_bounded_json("Home Assistant", resp, MAX_HA_RESPONSE_BYTES).await
     }
 
     pub async fn call_service(&self, domain: &str, service: &str, data: Value) -> Result<Value> {
+        validate_path_segment("domain", domain)?;
+        validate_path_segment("service", service)?;
         let resp = self
             .client
             .post(format!(
@@ -56,10 +96,8 @@ impl HomeAssistantClient {
             .bearer_auth(&self.token)
             .json(&data)
             .send()
-            .await?
-            .json()
             .await?;
-        Ok(resp)
+        read_bounded_json("Home Assistant", resp, MAX_HA_RESPONSE_BYTES).await
     }
 
     /// Listen to `state_changed` events over the Home Assistant WebSocket API.
@@ -328,6 +366,7 @@ pub struct AndroidClient {
 impl AndroidClient {
     pub async fn new(config: &crate::config::EventConfig) -> Result<Self> {
         let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(30))
             .build()?;
 
@@ -343,10 +382,11 @@ impl AndroidClient {
             .post(format!("{}/mcp/call", self.base_url))
             .json(&serde_json::json!({ "tool": tool, "args": args }))
             .send()
-            .await?
-            .json()
             .await?;
-        Ok(resp)
+        if !resp.status().is_success() {
+            bail!("Android MCP returned HTTP {}", resp.status().as_u16());
+        }
+        read_bounded_json("Android MCP", resp, MAX_ANDROID_RESPONSE_BYTES).await
     }
 
     pub async fn get_device_info(&self) -> Result<Value> {
@@ -354,10 +394,11 @@ impl AndroidClient {
             .client
             .get(format!("{}/device/info", self.base_url))
             .send()
-            .await?
-            .json()
             .await?;
-        Ok(resp)
+        if !resp.status().is_success() {
+            bail!("Android MCP returned HTTP {}", resp.status().as_u16());
+        }
+        read_bounded_json("Android MCP", resp, MAX_ANDROID_RESPONSE_BYTES).await
     }
 }
 
@@ -366,6 +407,34 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn validates_ha_path_segments() {
+        for ok in ["light.kitchen", "homeassistant", "turn_on", "sensor.temp_1"] {
+            assert!(
+                validate_path_segment("segment", ok).is_ok(),
+                "{ok} should be accepted"
+            );
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../config",
+            "light/kitchen",
+            "light\\kitchen",
+            "light.kitchen?foo=1",
+            "light.kitchen#frag",
+            "light%2fkitchen",
+            "light kitchen",
+            "light\nkitchen",
+        ] {
+            assert!(
+                validate_path_segment("segment", bad).is_err(),
+                "{bad:?} should be rejected"
+            );
+        }
+    }
 
     #[test]
     fn derives_websocket_url_from_http_base() {
