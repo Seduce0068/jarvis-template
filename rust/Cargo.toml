@@ -57,7 +57,7 @@ thiserror = "1.0"
 anyhow = "1.0"
 
 # gRPC / HTTP
-tonic = { version = "0.14", features = ["tls-ring", "transport"] }
+tonic = { version = "0.14", features = ["tls-aws-lc", "transport"] }
 prost = "0.14"
 # prost-types は参照0のため削除。well-known types (Timestamp/Duration 等) を使うなら再宣言。
 tonic-prost = "0.14"
