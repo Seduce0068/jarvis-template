@@ -17,12 +17,12 @@ on:
         required: true
         type: number
       runner:
-        description: "Execution runner (default: self-hosted)"
+        description: "Execution runner (default: ubuntu-latest)"
         type: choice
-        default: self-hosted
+        default: ubuntu-latest
         options:
-          - self-hosted
           - ubuntu-latest
+          - self-hosted
 
 permissions:
   contents: read
@@ -35,7 +35,7 @@ concurrency:
 jobs:
   gate-check:
     name: Read-only gate check
-    runs-on: ${{ inputs.runner || 'self-hosted' }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
