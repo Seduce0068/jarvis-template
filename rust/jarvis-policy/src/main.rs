@@ -311,11 +311,9 @@ async fn main() -> Result<()> {
         info!("approval persistence backend: in-memory (pg_url unset)");
     }
 
-    if (!is_loopback_bind(&config.grpc_addr) || !is_loopback_bind(&config.http_addr))
-        && (config.approval_api_token.is_none() && config.approval_admin_token.is_none())
-    {
+    if non_loopback_approval_tokens_missing(&config) {
         eprintln!(
-            "error: non-loopback bind requires approval tokens to be configured (grpc_addr={}, http_addr={})",
+            "error: non-loopback bind requires both approval_api_token and approval_admin_token to be configured (grpc_addr={}, http_addr={})",
             config.grpc_addr, config.http_addr
         );
         std::process::exit(1);
@@ -388,6 +386,11 @@ async fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn non_loopback_approval_tokens_missing(config: &jarvis_policy::config::PolicyConfig) -> bool {
+    (!is_loopback_bind(&config.grpc_addr) || !is_loopback_bind(&config.http_addr))
+        && (config.approval_api_token.is_none() || config.approval_admin_token.is_none())
 }
 
 fn is_loopback_bind(addr: &str) -> bool {
@@ -785,5 +788,32 @@ mod tests {
                 "expected non-loopback: {addr}"
             );
         }
+    }
+
+    #[test]
+    fn non_loopback_bind_requires_both_api_and_admin_approval_tokens() {
+        let mut cfg = jarvis_policy::config::PolicyConfig {
+            http_addr: "0.0.0.0:8081".into(),
+            approval_api_token: None,
+            approval_admin_token: Some("admin-secret".into()),
+            ..Default::default()
+        };
+        assert!(
+            super::non_loopback_approval_tokens_missing(&cfg),
+            "admin token alone must not allow unauthenticated ApprovalScope::Api on non-loopback"
+        );
+
+        cfg.approval_api_token = Some("api-secret".into());
+        cfg.approval_admin_token = None;
+        assert!(
+            super::non_loopback_approval_tokens_missing(&cfg),
+            "api token alone must not satisfy non-loopback startup guard"
+        );
+
+        cfg.approval_admin_token = Some("admin-secret".into());
+        assert!(
+            !super::non_loopback_approval_tokens_missing(&cfg),
+            "both tokens set must satisfy non-loopback startup guard"
+        );
     }
 }

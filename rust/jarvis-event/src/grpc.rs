@@ -103,6 +103,33 @@ impl GrpcEventService {
 /// `event_type` and `correlation_id` are free-form strings that pass through
 /// unchanged. No rejected value is logged, so a malicious payload never
 /// reaches telemetry.
+const MAX_GRPC_PAYLOAD_BYTES: usize = 1024 * 1024;
+const MAX_GRPC_JSON_DEPTH: usize = 32;
+const MAX_GRPC_FIELD_BYTES: usize = 256;
+
+fn json_depth_within_limit(value: &serde_json::Value, max_depth: usize) -> bool {
+    let mut stack = vec![(value, 0usize)];
+    while let Some((current, depth)) = stack.pop() {
+        if depth > max_depth {
+            return false;
+        }
+        match current {
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    stack.push((item, depth + 1));
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for item in map.values() {
+                    stack.push((item, depth + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 fn event_from_request(req: &EmitEventRequest) -> Result<UnifiedEvent, Status> {
     let id = match uuid::Uuid::parse_str(&req.id) {
         Ok(id) => id,
@@ -112,15 +139,36 @@ fn event_from_request(req: &EmitEventRequest) -> Result<UnifiedEvent, Status> {
     if req.source.trim().is_empty() {
         return Err(Status::invalid_argument("source must not be empty"));
     }
+    if req.source.len() > MAX_GRPC_FIELD_BYTES {
+        return Err(Status::invalid_argument("source exceeds maximum length"));
+    }
+    if req.event_type.len() > MAX_GRPC_FIELD_BYTES {
+        return Err(Status::invalid_argument(
+            "event_type exceeds maximum length",
+        ));
+    }
+    if req.correlation_id.len() > MAX_GRPC_FIELD_BYTES {
+        return Err(Status::invalid_argument(
+            "correlation_id exceeds maximum length",
+        ));
+    }
     let source = EventSource::from_str_lossy(&req.source);
 
     if req.payload.trim().is_empty() {
         return Err(Status::invalid_argument("payload must be a JSON document"));
     }
+    if req.payload.len() > MAX_GRPC_PAYLOAD_BYTES {
+        return Err(Status::invalid_argument("payload exceeds maximum size"));
+    }
     let payload = match serde_json::from_str::<serde_json::Value>(&req.payload) {
         Ok(payload) => payload,
         Err(_) => return Err(Status::invalid_argument("payload must be valid JSON")),
     };
+    if !json_depth_within_limit(&payload, MAX_GRPC_JSON_DEPTH) {
+        return Err(Status::invalid_argument(
+            "payload exceeds maximum JSON nesting depth",
+        ));
+    }
 
     let timestamp = if req.timestamp == 0 {
         chrono::Utc::now()
@@ -309,6 +357,46 @@ mod tests {
             let status = event_from_request(&req).expect_err("invalid payload must be rejected");
             assert_eq!(status.code(), tonic::Code::InvalidArgument);
         }
+
+        let mut oversized_payload = valid_request();
+        oversized_payload.payload = format!("\"{}\"", "a".repeat(MAX_GRPC_PAYLOAD_BYTES));
+        assert_eq!(
+            event_from_request(&oversized_payload)
+                .expect_err("oversized payload must be rejected")
+                .code(),
+            tonic::Code::InvalidArgument
+        );
+
+        let mut deep_payload = valid_request();
+        deep_payload.payload = format!(
+            "{}0{}",
+            "[".repeat(MAX_GRPC_JSON_DEPTH + 1),
+            "]".repeat(MAX_GRPC_JSON_DEPTH + 1)
+        );
+        assert_eq!(
+            event_from_request(&deep_payload)
+                .expect_err("deeply nested payload must be rejected")
+                .code(),
+            tonic::Code::InvalidArgument
+        );
+
+        let mut oversized_event_type = valid_request();
+        oversized_event_type.event_type = "x".repeat(MAX_GRPC_FIELD_BYTES + 1);
+        assert_eq!(
+            event_from_request(&oversized_event_type)
+                .expect_err("oversized event_type must be rejected")
+                .code(),
+            tonic::Code::InvalidArgument
+        );
+
+        let mut oversized_corr = valid_request();
+        oversized_corr.correlation_id = "c".repeat(MAX_GRPC_FIELD_BYTES + 1);
+        assert_eq!(
+            event_from_request(&oversized_corr)
+                .expect_err("oversized correlation_id must be rejected")
+                .code(),
+            tonic::Code::InvalidArgument
+        );
     }
 
     #[test]

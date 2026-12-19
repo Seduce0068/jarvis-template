@@ -137,7 +137,12 @@ impl OpenCodeClient {
                     session = %session_id,
                     "OpenCode session vanished; recreating and retrying"
                 );
-                *self.session.lock().await = None;
+                {
+                    let mut guard = self.session.lock().await;
+                    if guard.as_deref() == Some(session_id.as_str()) {
+                        *guard = None;
+                    }
+                }
                 let session_id = self.session_id().await?;
                 let prompt = format_prompt(event, context);
                 self.send_prompt(&session_id, &prompt).await?;
@@ -205,20 +210,56 @@ impl OpenCodeClient {
             serde_json::from_slice(&raw).context("decoding OpenCode session response")?;
         let id = body["data"]["id"]
             .as_str()
-            .context("OpenCode session response is missing data.id")?
-            .to_string();
+            .context("OpenCode session response is missing data.id")?;
+        validate_session_id(id)?;
+        let id = id.to_string();
         info!(session = %id, "Created OpenCode event session");
         *guard = Some(id.clone());
         Ok(id)
     }
 }
 
+fn validate_session_id(id: &str) -> Result<()> {
+    if id.is_empty()
+        || id == "."
+        || id == ".."
+        || id.contains('/')
+        || id.contains('\\')
+        || id.contains('?')
+        || id.contains('#')
+        || id.contains('%')
+        || id.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        bail!("OpenCode session id contains invalid path characters");
+    }
+    Ok(())
+}
+
+fn sanitize_prompt_header_field(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 /// Render the prompt text handed to the agent.
 ///
 /// The context object is produced by `jarvis-context`, which applies PII
 /// filtering and token truncation, so the raw event payload is intentionally
-/// not repeated here.
+/// not repeated here. Masked metadata from `context["event"]` is preferred
+/// over raw event fields so PII in `event_type` or `correlation_id` cannot
+/// bypass redaction, and control characters are stripped from header lines.
 pub fn format_prompt(event: &UnifiedEvent, context: &Value) -> String {
+    let event_type = context
+        .get("event")
+        .and_then(|e| e.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or(&event.event_type);
+    let correlation_id = context
+        .get("event")
+        .and_then(|e| e.get("correlation_id"))
+        .and_then(Value::as_str)
+        .unwrap_or(&event.correlation_id);
     let context = serde_json::to_string_pretty(context).unwrap_or_else(|_| context.to_string());
     format!(
         "[JARVIS event]\n\
@@ -231,9 +272,9 @@ pub fn format_prompt(event: &UnifiedEvent, context: &Value) -> String {
          Context (PII-filtered by jarvis-context):\n\
          {}",
         event.source,
-        event.event_type,
+        sanitize_prompt_header_field(event_type),
         event.timestamp.to_rfc3339(),
-        event.correlation_id,
+        sanitize_prompt_header_field(correlation_id),
         event.id,
         context,
     )
@@ -284,6 +325,53 @@ mod tests {
     fn prompt_renders_non_object_context() {
         let prompt = format_prompt(&sample_event(), &json!("plain"));
         assert!(prompt.contains("\"plain\""));
+    }
+
+    #[test]
+    fn prompt_prefers_masked_context_metadata_and_strips_newlines() {
+        let mut event = sample_event();
+        event.event_type = "alert.alice@example.com\ninjected: true".into();
+        event.correlation_id = "corr-alice@example.com\r\nnext".into();
+        let context = json!({
+            "event": {
+                "type": "alert.[REDACTED]\nline2",
+                "correlation_id": "corr-[REDACTED]\rline2",
+            }
+        });
+
+        let prompt = format_prompt(&event, &context);
+        assert!(!prompt.contains("alice@example.com"), "{prompt}");
+        assert!(
+            prompt.contains("type: alert.[REDACTED] line2\n"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("correlation_id: corr-[REDACTED] line2\n"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
+    fn validate_session_id_rejects_path_traversal_and_control_chars() {
+        assert!(validate_session_id("sess_01JABC-xyz").is_ok());
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../admin",
+            "a/b",
+            "a\\b",
+            "id?foo=bar",
+            "id#frag",
+            "id%2fadmin",
+            "id with space",
+            "id\nline",
+        ] {
+            assert!(
+                validate_session_id(bad).is_err(),
+                "expected invalid session id to be rejected: {bad:?}"
+            );
+        }
     }
 
     #[derive(Clone, Default)]

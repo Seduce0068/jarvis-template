@@ -312,9 +312,12 @@ async fn main() -> Result<()> {
     // This is the operator-owned startup path; the runtime
     // `RegisterMcpServer` RPC is a separate, deny-by-default entry point.
     for upstream in &config.upstreams {
+        let program = upstream.command.first().map(String::as_str).unwrap_or("");
+        let arg_count = upstream.command.len().saturating_sub(1);
         info!(
             server = %upstream.name,
-            command = ?upstream.command,
+            program = %program,
+            arg_count,
             "Registering configured MCP upstream"
         );
         gateway

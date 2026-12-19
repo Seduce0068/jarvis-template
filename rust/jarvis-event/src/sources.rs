@@ -81,6 +81,9 @@ impl HomeAssistantClient {
             .bearer_auth(&self.token)
             .send()
             .await?;
+        if !resp.status().is_success() {
+            bail!("Home Assistant returned HTTP {}", resp.status().as_u16());
+        }
         read_bounded_json("Home Assistant", resp, MAX_HA_RESPONSE_BYTES).await
     }
 
@@ -97,6 +100,9 @@ impl HomeAssistantClient {
             .json(&data)
             .send()
             .await?;
+        if !resp.status().is_success() {
+            bail!("Home Assistant returned HTTP {}", resp.status().as_u16());
+        }
         read_bounded_json("Home Assistant", resp, MAX_HA_RESPONSE_BYTES).await
     }
 
@@ -628,5 +634,49 @@ mod tests {
             !matches!(failure, ListenFailure::Fatal(_)),
             "auth_invalid must never be classified as fatal: {failure:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn home_assistant_rest_methods_reject_non_2xx_json_responses() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let body = r#"{"message":"Unauthorized"}"#;
+                let resp = format!(
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).await.expect("write");
+            }
+        });
+
+        let cfg = crate::config::EventConfig {
+            ha_url: format!("http://{addr}"),
+            ..Default::default()
+        };
+        let client = HomeAssistantClient::new(&cfg).await.expect("client");
+
+        let state_err = client
+            .get_state("light.kitchen")
+            .await
+            .expect_err("401 must fail get_state");
+        assert!(state_err.to_string().contains("401"), "{state_err}");
+
+        let service_err = client
+            .call_service("light", "turn_on", json!({}))
+            .await
+            .expect_err("401 must fail call_service");
+        assert!(service_err.to_string().contains("401"), "{service_err}");
+
+        server.await.expect("server task");
     }
 }

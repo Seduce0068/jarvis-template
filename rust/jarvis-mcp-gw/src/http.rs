@@ -75,7 +75,7 @@ pub fn router(gateway: Arc<McpGateway>) -> Router {
     > = StreamableHttpService::new(
         move || Ok(mcp_server.clone()),
         Arc::new(LocalSessionManager::default()),
-        StreamableHttpServerConfig::default(),
+        StreamableHttpServerConfig::default().enforce_origin_validation(),
     );
 
     // Only the data-plane endpoints are gated. `/health`, `/metrics` and the

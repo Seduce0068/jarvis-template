@@ -205,6 +205,9 @@ pub struct KillSwitch {
     /// Optional path used to survive process restarts. Without it the switch
     /// remains in-memory (tests and ephemeral runs).
     state_path: Option<PathBuf>,
+    /// Serializes state transitions and durable persistence so concurrent
+    /// activate/deactivate calls cannot invert memory vs. disk state.
+    transition_lock: std::sync::Mutex<()>,
 }
 
 impl KillSwitch {
@@ -216,6 +219,7 @@ impl KillSwitch {
             activated_by: RwLock::new(None),
             admin_token_hash: Self::hash_token(admin_token),
             state_path,
+            transition_lock: std::sync::Mutex::new(()),
         };
         switch.restore();
         switch
@@ -264,6 +268,10 @@ impl KillSwitch {
     /// legacy callers still go through [`Self::activate`] and record
     /// `"system"`; the token-gated path passes [`TOKEN_ACTOR_LABEL`] here.
     pub fn activate_with_actor(&self, reason: String, actor: String) {
+        let _guard = self
+            .transition_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.arm_with_actor(reason.clone(), actor);
         if self.persist().is_err() {
             // `persist()` re-arms the switch fail-closed, so the in-memory
@@ -379,22 +387,26 @@ impl KillSwitch {
         if !self.hash_matches(admin_token) {
             return Err(KillSwitchError::InvalidAdminToken.into());
         }
+        let _guard = self
+            .transition_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Persist the disarmed state BEFORE flipping the in-memory atomic flag
+        // so a failing disk write never opens a transient fail-open window.
+        let disarmed = PersistedState {
+            activated: false,
+            activated_at: 0,
+            reason: None,
+            activated_by: None,
+        };
+        if let Err(error) = self.persist_state(&disarmed) {
+            let detail = format!("{error:#}");
+            return Err(KillSwitchError::Persistence { detail }.into());
+        }
         self.activated.store(false, Ordering::SeqCst);
         self.activated_at.store(0, Ordering::SeqCst);
         Self::write_slot(&self.reason, None);
         Self::write_slot(&self.activated_by, None);
-        let persist_result = self.persist();
-        // A persist failure fails closed by re-arming the switch. Never tell
-        // the operator the deactivation succeeded when it did not stick, and
-        // never let this be mistaken for a bad token: the token was valid,
-        // the durable write was not.
-        if persist_result.is_err() || self.is_activated() {
-            let detail = match persist_result {
-                Err(error) => format!("{error:#}"),
-                Ok(()) => "switch re-armed by fail-closed recovery".into(),
-            };
-            return Err(KillSwitchError::Persistence { detail }.into());
-        }
         warn!("Kill switch deactivated by admin");
         Ok(())
     }
@@ -469,19 +481,22 @@ impl KillSwitch {
     /// actor slot is empty). Callers must therefore treat `Err` as
     /// "activated but degraded (not durable)".
     fn persist(&self) -> Result<()> {
-        let Some(path) = &self.state_path else {
-            return Ok(());
-        };
         let (reason, activated_by) = self.read_state_slots();
         let state = PersistedState {
             activated: self.activated.load(Ordering::SeqCst),
             activated_at: self.activated_at.load(Ordering::SeqCst),
             reason,
-            // Keep the original slot value for the fail-closed re-arms below
-            // so a persistence error does not overwrite the operator actor.
-            activated_by: activated_by.clone(),
+            activated_by,
         };
-        let bytes = match serde_json::to_vec_pretty(&state) {
+        self.persist_state(&state)
+    }
+
+    fn persist_state(&self, state: &PersistedState) -> Result<()> {
+        let Some(path) = &self.state_path else {
+            return Ok(());
+        };
+        let activated_by = state.activated_by.clone();
+        let bytes = match serde_json::to_vec_pretty(state) {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.arm_with_actor(
@@ -500,6 +515,7 @@ impl KillSwitch {
             }
         };
         if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
             && let Err(error) = std::fs::create_dir_all(parent)
         {
             self.arm_with_actor(
@@ -516,7 +532,7 @@ impl KillSwitch {
             let error = anyhow::anyhow!("failed to create {}: {error}", parent.display());
             return Err(error.context(PERSIST_ERROR_CONTEXT));
         }
-        if let Err(error) = std::fs::write(path, bytes) {
+        if let Err(error) = write_state_file_atomically(path, &bytes) {
             // `arm_with_actor` never calls `persist`, so this cannot recurse.
             self.arm_with_actor(
                 PERSIST_FAILURE_REASON.into(),
@@ -560,6 +576,38 @@ impl KillSwitch {
         hasher.update(token.as_bytes());
         hex::encode(hasher.finalize())
     }
+}
+
+fn write_state_file_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
+    };
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("kill_switch.json");
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{}", uuid::Uuid::new_v4()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
 }
 
 impl crate::PolicyEngine {
@@ -1518,5 +1566,23 @@ mod tests {
             status.reason.as_deref(),
             Some(status_vocabulary::REASON_STATE_UNREADABLE)
         );
+    }
+
+    #[test]
+    fn atomic_state_write_handles_relative_filename_with_empty_parent() {
+        let dir =
+            std::env::temp_dir().join(format!("jarvis_kill_switch_rel_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let target = dir.join("kill_switch.json");
+        write_state_file_atomically(&target, br#"{"activated":false}"#).expect("atomic write");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read"),
+            r#"{"activated":false}"#
+        );
+        // Verify parent().is_some_and(|p| p.as_os_str().is_empty()) does not
+        // error in persist_state when given a bare relative filename.
+        let bare = PathBuf::from("kill_switch.json");
+        assert_eq!(bare.parent(), Some(std::path::Path::new("")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

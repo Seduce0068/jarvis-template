@@ -48,12 +48,18 @@ pub struct GrpcContextProvider {
 }
 
 impl GrpcContextProvider {
+    const GRPC_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+    const GRPC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
     /// Build a provider for `addr` (for example `http://127.0.0.1:50054`).
     ///
     /// No network connection is made here; a malformed endpoint URI is the only
     /// failure mode. The token is never logged.
     pub fn new(addr: &str, token: Option<&str>) -> anyhow::Result<Self> {
-        let channel = Endpoint::from_shared(addr.to_owned())?.connect_lazy();
+        let channel = Endpoint::from_shared(addr.to_owned())?
+            .connect_timeout(Self::GRPC_CONNECT_TIMEOUT)
+            .timeout(Self::GRPC_REQUEST_TIMEOUT)
+            .connect_lazy();
         Ok(Self {
             client: ContextServiceClient::new(channel),
             token: token.map(str::to_owned),

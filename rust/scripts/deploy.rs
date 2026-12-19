@@ -250,6 +250,50 @@ struct Runner {
     dry_run: bool,
 }
 
+fn shell_quote(arg: &str) -> String {
+    let mut quoted = String::with_capacity(arg.len() + 2);
+    quoted.push('\'');
+    for ch in arg.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
+fn validate_ssh_token(label: &str, value: &str) -> Result<()> {
+    if value.is_empty()
+        || value.starts_with('-')
+        || value
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '\0')
+    {
+        bail!("invalid {label}: must be non-empty, not start with '-', and contain no whitespace/control chars");
+    }
+    Ok(())
+}
+
+fn validate_remote_path(path: &str) -> Result<()> {
+    if !path.starts_with('/')
+        || path
+            .chars()
+            .any(|ch| ch == '\0' || ch == '\n' || ch == '\r')
+    {
+        bail!("invalid remote_path: must be an absolute path with no NUL or newline characters");
+    }
+    Ok(())
+}
+
+fn validate_remote_args(args: &Args) -> Result<String> {
+    validate_ssh_token("user", &args.user)?;
+    validate_ssh_token("host", &args.host)?;
+    validate_remote_path(&args.remote_path)?;
+    Ok(format!("{}@{}", args.user, args.host))
+}
+
 impl Runner {
     /// Run a command locally.
     fn local(&self, program: &str, args: &[&str], cwd: Option<&Path>) -> Result<()> {
@@ -274,11 +318,11 @@ impl Runner {
     /// Run a command on the remote host, failing if it exits non-zero.
     fn ssh(&self, target: &str, command: &str) -> Result<()> {
         if self.dry_run {
-            info!("[dry-run] ssh {target} {command}");
+            info!("[dry-run] ssh -- {target} {command}");
             return Ok(());
         }
         let status = Command::new("ssh")
-            .args([target, command])
+            .args(["--", target, command])
             .status()
             .context("ssh command failed")?;
         if !status.success() {
@@ -292,14 +336,14 @@ impl Runner {
     /// a degraded service can answer 200 with a degraded fixed body.
     fn ssh_output(&self, target: &str, command: &str) -> Result<RemoteOutput> {
         if self.dry_run {
-            info!("[dry-run] ssh {target} {command}");
+            info!("[dry-run] ssh -- {target} {command}");
             return Ok(RemoteOutput {
                 success: true,
                 stdout: String::new(),
             });
         }
         let output = Command::new("ssh")
-            .args([target, command])
+            .args(["--", target, command])
             .output()
             .context("ssh command failed")?;
         Ok(RemoteOutput {
@@ -312,11 +356,11 @@ impl Runner {
     fn scp(&self, local: &Path, target: &str, remote_dir: &str) -> Result<()> {
         let spec = format!("{target}:{remote_dir}");
         if self.dry_run {
-            info!("[dry-run] scp -r {} {spec}", local.display());
+            info!("[dry-run] scp -r -- {} {spec}", local.display());
             return Ok(());
         }
         let status = Command::new("scp")
-            .args(["-r", local.to_str().context("non-UTF-8 path")?, &spec])
+            .args(["-r", "--", local.to_str().context("non-UTF-8 path")?, &spec])
             .status()
             .context("scp failed")?;
         if !status.success() {
@@ -329,10 +373,12 @@ impl Runner {
     /// `tar` piped over ssh (with sudo on the remote side). Unlike `scp -r`,
     /// this does not nest the source directory under the target.
     fn stream_dir(&self, target: &str, local_dir: &Path, remote_dir: &str) -> Result<()> {
-        let remote_command = format!("sudo tar -C {remote_dir} -xf -");
+        let quoted_dir = shell_quote(remote_dir);
+        let remote_command =
+            format!("sudo tar --no-same-owner --unlink-first -C {quoted_dir} -xf -");
         if self.dry_run {
             info!(
-                "[dry-run] tar -C {} -cf - . | ssh {target} {remote_command}",
+                "[dry-run] tar -C {} -cf - . | ssh -- {target} {remote_command}",
                 local_dir.display()
             );
             return Ok(());
@@ -346,7 +392,7 @@ impl Runner {
             .context("failed to start tar")?;
         let tar_stdout = tar.stdout.take().context("tar stdout unavailable")?;
         let status = Command::new("ssh")
-            .args([target, &remote_command])
+            .args(["--", target, &remote_command])
             .stdin(Stdio::from(tar_stdout))
             .status()
             .context("failed to stream files over ssh")?;
@@ -366,10 +412,12 @@ impl Runner {
             .parent()
             .map(|dir| dir.to_string_lossy().to_string())
             .unwrap_or_else(|| ".".to_string());
-        let remote_command = format!("mkdir -p {remote_dir} && cat > {remote_path}");
+        let quoted_dir = shell_quote(&remote_dir);
+        let quoted_path = shell_quote(remote_path);
+        let remote_command = format!("mkdir -p {quoted_dir} && cat > {quoted_path}");
         if self.dry_run {
             info!(
-                "[dry-run] cat {} | ssh {target} ({remote_command})",
+                "[dry-run] cat {} | ssh -- {target} ({remote_command})",
                 local.display()
             );
             return Ok(());
@@ -377,7 +425,7 @@ impl Runner {
         let file = std::fs::File::open(local)
             .with_context(|| format!("failed to open {}", local.display()))?;
         let status = Command::new("ssh")
-            .args([target, &remote_command])
+            .args(["--", target, &remote_command])
             .stdin(Stdio::from(file))
             .status()
             .context("failed to stream file over ssh")?;
@@ -455,10 +503,12 @@ fn deploy(runner: &Runner, args: &Args, rust_dir: &str, repo_dir: &Path) -> Resu
     }
 
     // Create remote directories owned by the deploy user
-    let remote_base = format!("{}@{}", args.user, args.host);
+    let remote_base = validate_remote_args(args)?;
+    let bin_dir = shell_quote(&format!("{}/bin", args.remote_path));
+    let scripts_dir_remote = shell_quote(&format!("{}/scripts", args.remote_path));
     runner.ssh(
         &remote_base,
-        &format!("mkdir -p {0}/bin {0}/scripts", args.remote_path),
+        &format!("mkdir -p {bin_dir} {scripts_dir_remote}"),
     )?;
 
     // Copy binaries
@@ -550,8 +600,8 @@ fn deploy(runner: &Runner, args: &Args, rust_dir: &str, repo_dir: &Path) -> Resu
         // HEALTH_PROBE_INTERVAL_MS; neither cap nor deadline can stretch the
         // wait forever.
         info!("Waiting for services to be healthy (up to {HEALTH_PROBE_ATTEMPTS} probes)...");
-        let deadline = std::time::Instant::now()
-            + std::time::Duration::from_secs(HEALTH_WAIT_DEADLINE_SECS);
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(HEALTH_WAIT_DEADLINE_SECS);
         let mut results = Vec::with_capacity(HEALTH_PORTS.len());
         let mut attempt = 0u32;
         loop {
@@ -602,7 +652,7 @@ fn deploy(runner: &Runner, args: &Args, rust_dir: &str, repo_dir: &Path) -> Resu
 
 fn restart(runner: &Runner, args: &Args) -> Result<()> {
     info!("Restarting services on {}...", args.host);
-    let remote_base = format!("{}@{}", args.user, args.host);
+    let remote_base = validate_remote_args(args)?;
     runner.ssh(
         &remote_base,
         &format!("sudo systemctl restart {}", SERVICES.join(" ")),
@@ -611,18 +661,18 @@ fn restart(runner: &Runner, args: &Args) -> Result<()> {
 }
 
 fn logs(runner: &Runner, args: &Args) -> Result<()> {
-    let remote_base = format!("{}@{}", args.user, args.host);
+    let remote_base = validate_remote_args(args)?;
     let mut command = String::from("sudo journalctl");
     for service in SERVICES {
         command.push_str(&format!(" -u {service}"));
     }
     command.push_str(" -f");
     if runner.dry_run {
-        info!("[dry-run] ssh {remote_base} {command}");
+        info!("[dry-run] ssh -- {remote_base} {command}");
         return Ok(());
     }
     let status = Command::new("ssh")
-        .args([&remote_base, &command])
+        .args(["--", &remote_base, &command])
         .status()?;
     if !status.success() {
         bail!("failed to follow logs");
@@ -631,17 +681,17 @@ fn logs(runner: &Runner, args: &Args) -> Result<()> {
 }
 
 fn status(runner: &Runner, args: &Args) -> Result<()> {
-    let remote_base = format!("{}@{}", args.user, args.host);
+    let remote_base = validate_remote_args(args)?;
     let mut command = String::from("sudo systemctl status");
     for service in SERVICES {
         command.push_str(&format!(" {service}"));
     }
     if runner.dry_run {
-        info!("[dry-run] ssh {remote_base} {command}");
+        info!("[dry-run] ssh -- {remote_base} {command}");
         return Ok(());
     }
     let status = Command::new("ssh")
-        .args([&remote_base, &command])
+        .args(["--", &remote_base, &command])
         .status()?;
     if !status.success() {
         bail!("failed to get status");
@@ -723,8 +773,8 @@ mod tests {
         // the whole absolute deadline. Matches `-m 2` in the shell paths.
         assert_eq!(HEALTH_PROBE_TIMEOUT_SECS, 2);
 
-        let future = std::time::Instant::now()
-            + std::time::Duration::from_secs(HEALTH_WAIT_DEADLINE_SECS);
+        let future =
+            std::time::Instant::now() + std::time::Duration::from_secs(HEALTH_WAIT_DEADLINE_SECS);
         assert!(health_retry_allowed(0, future));
         assert!(health_retry_allowed(HEALTH_PROBE_ATTEMPTS - 2, future));
         // The 20th probe is the last one allowed.
@@ -782,8 +832,8 @@ mod tests {
     #[test]
     fn health_checks_report_every_failure() {
         let results = outcomes(false);
-        let msg = evaluate_health_checks(&results)
-            .expect_err("all-unhealthy ports must fail deploy");
+        let msg =
+            evaluate_health_checks(&results).expect_err("all-unhealthy ports must fail deploy");
         for port in HEALTH_PORTS {
             assert!(
                 msg.contains(&port.to_string()),
@@ -806,9 +856,7 @@ mod tests {
                 true,
                 "{\"status\":\"degraded\",\"reason\":\"no_upstream\"}\n503"
             ),
-            HealthStatus::Degraded(
-                r#"{"status":"degraded","reason":"no_upstream"}"#.to_owned()
-            )
+            HealthStatus::Degraded(r#"{"status":"degraded","reason":"no_upstream"}"#.to_owned())
         );
         // A relay that rewrites the status to 200 must not hide degradation.
         assert_eq!(
@@ -848,5 +896,22 @@ mod tests {
             parse_health_probe(true, pretty_degraded_200_body),
             HealthStatus::Degraded(_)
         ));
+    }
+
+    #[test]
+    fn shell_quote_escapes_metacharacters_and_single_quotes() {
+        assert_eq!(shell_quote("/opt/jarvis"), "'/opt/jarvis'");
+        assert_eq!(shell_quote("/opt/jarvis; id"), "'/opt/jarvis; id'");
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+    }
+
+    #[test]
+    fn validate_remote_args_rejects_option_and_path_injection() {
+        assert!(validate_ssh_token("user", "-oProxyCommand=id").is_err());
+        assert!(validate_ssh_token("host", "host name").is_err());
+        assert!(validate_ssh_token("host", "example.com").is_ok());
+        assert!(validate_remote_path("relative/path").is_err());
+        assert!(validate_remote_path("/opt/jarvis\nid").is_err());
+        assert!(validate_remote_path("/opt/jarvis").is_ok());
     }
 }
