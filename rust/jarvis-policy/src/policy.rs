@@ -21,6 +21,44 @@ use tracing::instrument;
 /// to the configured `cedar_policy_dir`.
 const CEDAR_SCHEMA_FILE: &str = "cedar_schema.cedarschema";
 
+const MAX_POLICY_FILE_BYTES: u64 = 1024 * 1024;
+
+fn read_regular_file_bounded(path: &Path, label: &str) -> Result<String> {
+    use std::io::Read;
+
+    let symlink_meta = std::fs::symlink_metadata(path)
+        .with_context(|| format!("inspecting {label} {}", path.display()))?;
+    if !symlink_meta.file_type().is_file() {
+        anyhow::bail!("refusing to read non-regular {label} {}", path.display());
+    }
+    if symlink_meta.len() > MAX_POLICY_FILE_BYTES {
+        anyhow::bail!("{label} {} exceeds maximum allowed size", path.display());
+    }
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .open(path)
+        .with_context(|| format!("opening {label} {}", path.display()))?;
+    let opened_meta = file
+        .metadata()
+        .with_context(|| format!("reading metadata for {label} {}", path.display()))?;
+    if !opened_meta.file_type().is_file() {
+        anyhow::bail!("refusing to read non-regular {label} {}", path.display());
+    }
+
+    let mut buf = Vec::new();
+    let limit = MAX_POLICY_FILE_BYTES.saturating_add(1);
+    file.take(limit)
+        .read_to_end(&mut buf)
+        .with_context(|| format!("reading {label} {}", path.display()))?;
+    if buf.len() as u64 > MAX_POLICY_FILE_BYTES {
+        anyhow::bail!("{label} {} exceeds maximum allowed size", path.display());
+    }
+
+    String::from_utf8(buf)
+        .map_err(|_| anyhow::anyhow!("{label} {} is not valid UTF-8", path.display()))
+}
+
 /// Parse a Cedar schema, attaching the source to any error.
 fn parse_schema(text: &str, source: &Path) -> Result<Schema> {
     text.parse::<Schema>()
@@ -240,38 +278,26 @@ pub struct CedarEngine {
 impl CedarEngine {
     pub async fn new(config: &crate::config::PolicyConfig) -> Result<Self> {
         let path = Path::new(&config.cedar_policy_dir);
-        let (policies, entities) = if path.is_dir() {
-            load_from_directory(path)?
-        } else if path.is_file() {
-            load_from_file(path)?
-        } else {
-            // `is_dir()`/`is_file()` return `false` on any metadata error, so an
-            // existing but unreadable policy path is indistinguishable from a
-            // missing one here. Probe explicitly: keep the "missing path -> info"
-            // contract, but surface real inspection/enumeration failures as a
-            // warning that records only the directory name (no policy contents).
-            match std::fs::metadata(path) {
-                Ok(_) => {
-                    tracing::warn!(
-                        "Cedar policy path {} is not a readable directory or file; starting with no policies (deny by default)",
-                        path.display()
-                    );
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    tracing::info!(
-                        "Cedar policy path {} not found; starting with no policies (deny by default)",
-                        path.display()
-                    );
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "Failed to inspect Cedar policy directory {} ({}); starting with no policies (deny by default)",
-                        path.display(),
-                        err
-                    );
-                }
+        let (policies, entities) = match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_dir() => load_from_directory(path)?,
+            Ok(meta) if meta.file_type().is_file() => load_from_file(path)?,
+            Ok(_) => {
+                anyhow::bail!(
+                    "Cedar policy path {} is not a regular file or directory",
+                    path.display()
+                );
             }
-            (PolicySet::new(), Entities::empty())
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                tracing::info!(
+                    "Cedar policy path {} not found; starting with no policies (deny by default)",
+                    path.display()
+                );
+                (PolicySet::new(), Entities::empty())
+            }
+            Err(err) => {
+                return Err(err)
+                    .with_context(|| format!("inspecting Cedar policy path {}", path.display()));
+            }
         };
 
         tracing::info!("Loaded {} Cedar policies", policies.policies().count());
@@ -288,8 +314,7 @@ impl CedarEngine {
                 "Validating Cedar policies against schema {}",
                 schema_path.display()
             );
-            let schema_text = std::fs::read_to_string(&schema_path)
-                .with_context(|| format!("reading Cedar schema {}", schema_path.display()))?;
+            let schema_text = read_regular_file_bounded(&schema_path, "Cedar schema")?;
             let parsed = parse_schema(&schema_text, &schema_path)?;
             // `Validator::new` consumes the schema; `Schema` is `Clone`, so keep
             // a copy for the per-request context check instead of re-reading
@@ -502,12 +527,17 @@ impl CedarEngine {
     /// behavior (no schema contract, deny by default).
     fn validate_against_deployed_schema(&self, policies: &PolicySet) -> Result<()> {
         let Some(schema_path) = schema_path_for(&self.policy_path) else {
-            // Fail closed: do not discard an already active schema just because
-            // the file disappeared, which would silently disable context checks.
+            let active_schema = self
+                .schema
+                .read()
+                .map_err(|_| anyhow::anyhow!("Cedar schema lock is poisoned"))?
+                .clone();
+            if let Some(schema) = active_schema {
+                validate_policies_against_schema(schema, policies)?;
+            }
             return Ok(());
         };
-        let schema_text = std::fs::read_to_string(&schema_path)
-            .with_context(|| format!("reading Cedar schema {}", schema_path.display()))?;
+        let schema_text = read_regular_file_bounded(&schema_path, "Cedar schema")?;
         let schema = parse_schema(&schema_text, &schema_path)?;
         validate_policies_against_schema(schema.clone(), policies)?;
         let mut guard = self
@@ -555,9 +585,23 @@ impl CedarEngine {
     /// policy/kill-switch admin token, before calling. Keep this off any
     /// unauthenticated request path; this crate does not implement authn.
     pub fn add_policy(&self, id: &str, policy_text: &str) -> Result<bool> {
+        use std::io::Write;
+
         let path = self.managed_policy_path(id)?;
-        if path.exists() {
-            return Ok(false);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                anyhow::bail!(
+                    "refusing to write managed Cedar policy through symlink {}",
+                    path.display()
+                );
+            }
+            Ok(_) => return Ok(false),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!("inspecting managed Cedar policy {}", path.display())
+                });
+            }
         }
         let policy = Policy::parse(Some(PolicyId::new(id)), policy_text)
             .with_context(|| format!("parsing managed Cedar policy '{id}'"))?;
@@ -567,8 +611,21 @@ impl CedarEngine {
             .with_context(|| format!("adding managed Cedar policy '{id}'"))?;
         self.validate_against_deployed_schema(&candidate)?;
 
-        std::fs::write(&path, policy_text)
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+            Err(err) => {
+                return Err(err)
+                    .with_context(|| format!("creating managed Cedar policy {}", path.display()));
+            }
+        };
+        file.write_all(policy_text.as_bytes())
             .with_context(|| format!("writing managed Cedar policy {}", path.display()))?;
+        drop(file);
         if let Err(err) = self.reload_policies() {
             // Fail-closed rollback: never leave a file on disk that the engine
             // refused to load (e.g. a newly invalidated schema contract).
@@ -595,11 +652,22 @@ impl CedarEngine {
     /// credential; authentication is deliberately out of scope for this crate.
     pub fn remove_policy(&self, id: &str) -> Result<bool> {
         let path = self.managed_policy_path(id)?;
-        if !path.is_file() {
-            return Ok(false);
+        match std::fs::symlink_metadata(&path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!("inspecting managed Cedar policy {}", path.display())
+                });
+            }
+            Ok(meta) if !meta.file_type().is_file() => {
+                anyhow::bail!(
+                    "refusing to remove non-regular managed Cedar policy {}",
+                    path.display()
+                );
+            }
+            Ok(_) => {}
         }
-        let backup = std::fs::read(&path)
-            .with_context(|| format!("reading managed Cedar policy {}", path.display()))?;
+        let backup = read_regular_file_bounded(&path, "managed Cedar policy")?;
         std::fs::remove_file(&path)
             .with_context(|| format!("removing managed Cedar policy {}", path.display()))?;
         if let Err(err) = self.reload_policies() {
@@ -621,47 +689,30 @@ impl CedarEngine {
 ///
 /// Entity data is read from `entities.json` in the same directory when present.
 fn load_from_directory(dir: &Path) -> Result<(PolicySet, Entities)> {
-    // `CedarEngine::new` only calls this for a path that passed `is_dir()`,
-    // which can still race with an external change or lose permission before
-    // the open. Log the failure instead of silently ending up with no policies.
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) => {
-            tracing::warn!(
-                "Failed to enumerate Cedar policy directory {} ({}); starting with no policies (deny by default)",
-                dir.display(),
-                err
-            );
-            return Ok((PolicySet::new(), Entities::empty()));
-        }
-    };
+    let entries = std::fs::read_dir(dir)
+        .with_context(|| format!("reading Cedar policy directory {}", dir.display()))?;
 
-    let mut cedar_files: Vec<PathBuf> = entries
-        .filter_map(|entry| match entry {
-            Ok(entry) => Some(entry.path()),
-            Err(err) => {
-                // Do not log the entry itself (it may name a policy file);
-                // record only the directory that could not be fully enumerated.
-                tracing::warn!(
-                    "Failed to read an entry in Cedar policy directory {} ({}); skipping",
-                    dir.display(),
-                    err
-                );
-                None
-            }
-        })
-        .filter(|path| {
-            path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("cedar")
-        })
-        .collect();
+    let mut cedar_files: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        let entry = entry.with_context(|| {
+            format!("reading entry in Cedar policy directory {}", dir.display())
+        })?;
+        let file_type = entry.file_type().with_context(|| {
+            format!(
+                "reading entry type in Cedar policy directory {}",
+                dir.display()
+            )
+        })?;
+        let path = entry.path();
+        if file_type.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("cedar") {
+            cedar_files.push(path);
+        }
+    }
     cedar_files.sort();
 
     let mut combined = String::new();
     for file in &cedar_files {
-        combined.push_str(
-            &std::fs::read_to_string(file)
-                .with_context(|| format!("reading Cedar policy file {}", file.display()))?,
-        );
+        combined.push_str(&read_regular_file_bounded(file, "Cedar policy file")?);
         combined.push('\n');
     }
 
@@ -678,11 +729,24 @@ fn load_from_directory(dir: &Path) -> Result<(PolicySet, Entities)> {
     };
 
     let entities_path = dir.join("entities.json");
-    let entities = if entities_path.is_file() {
-        Entities::from_json_file(std::fs::File::open(&entities_path)?, None)
-            .with_context(|| format!("parsing Cedar entities from {}", entities_path.display()))?
-    } else {
-        Entities::empty()
+    let entities = match std::fs::symlink_metadata(&entities_path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Entities::empty(),
+        Err(err) => {
+            return Err(err)
+                .with_context(|| format!("inspecting Cedar entities {}", entities_path.display()));
+        }
+        Ok(meta) if !meta.file_type().is_file() => {
+            anyhow::bail!(
+                "refusing to read non-regular Cedar entities {}",
+                entities_path.display()
+            );
+        }
+        Ok(_) => {
+            let entities_text = read_regular_file_bounded(&entities_path, "Cedar entities")?;
+            Entities::from_json_str(&entities_text, None).with_context(|| {
+                format!("parsing Cedar entities from {}", entities_path.display())
+            })?
+        }
     };
 
     Ok((policies, entities))
@@ -691,12 +755,12 @@ fn load_from_directory(dir: &Path) -> Result<(PolicySet, Entities)> {
 /// Legacy single-file loading: `.json` files are parsed as Cedar policy-set JSON,
 /// any other file is parsed as Cedar policy text.
 fn load_from_file(path: &Path) -> Result<(PolicySet, Entities)> {
+    let text = read_regular_file_bounded(path, "Cedar policy file")?;
     let policies = if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
-        PolicySet::from_json_file(std::fs::File::open(path)?)
+        PolicySet::from_json_str(&text)
             .with_context(|| format!("parsing Cedar policy JSON from {}", path.display()))?
     } else {
-        std::fs::read_to_string(path)?
-            .parse::<PolicySet>()
+        text.parse::<PolicySet>()
             .with_context(|| format!("parsing Cedar policies from {}", path.display()))?
     };
     Ok((policies, Entities::empty()))
@@ -709,11 +773,27 @@ pub struct CasbinEnforcer {
 impl CasbinEnforcer {
     pub async fn new(model_path: String, policy_path: String) -> Result<Self> {
         // FileAdapter fails to load a missing policy file; start from an empty
-        // (deny-by-default) policy file instead.
-        if !Path::new(&policy_path).exists() {
-            std::fs::write(&policy_path, "")
-                .with_context(|| format!("creating Casbin policy file {policy_path}"))?;
-            tracing::info!("Created empty Casbin policy file {}", policy_path);
+        // (deny-by-default) policy file instead. `create_new(true)` avoids
+        // following dangling symlinks.
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&policy_path)
+        {
+            Ok(_) => {
+                tracing::info!("Created empty Casbin policy file {}", policy_path);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                let meta = std::fs::symlink_metadata(&policy_path)
+                    .with_context(|| format!("inspecting Casbin policy file {policy_path}"))?;
+                if !meta.file_type().is_file() {
+                    anyhow::bail!("Casbin policy path {policy_path} is not a regular file");
+                }
+            }
+            Err(err) => {
+                return Err(err)
+                    .with_context(|| format!("creating Casbin policy file {policy_path}"));
+            }
         }
 
         let model = DefaultModel::from_file(&model_path).await?;
@@ -745,14 +825,15 @@ impl CasbinEnforcer {
     /// credential before invoking it. Authentication belongs to the caller,
     /// not to this crate.
     pub async fn add_policy(&self, principal: &str, action: &str, resource: &str) -> Result<bool> {
+        let rule = casbin_rule(principal, action, resource)?;
         let mut enforcer = self.enforcer.write().await;
-        if !enforcer
-            .add_policy(casbin_rule(principal, action, resource))
-            .await?
-        {
+        if !enforcer.add_policy(rule.clone()).await? {
             return Ok(false);
         }
-        enforcer.save_policy().await?;
+        if let Err(err) = enforcer.save_policy().await {
+            let _ = enforcer.remove_policy(rule).await;
+            return Err(err.into());
+        }
         Ok(true)
     }
 
@@ -772,14 +853,15 @@ impl CasbinEnforcer {
         action: &str,
         resource: &str,
     ) -> Result<bool> {
+        let rule = casbin_rule(principal, action, resource)?;
         let mut enforcer = self.enforcer.write().await;
-        if !enforcer
-            .remove_policy(casbin_rule(principal, action, resource))
-            .await?
-        {
+        if !enforcer.remove_policy(rule.clone()).await? {
             return Ok(false);
         }
-        enforcer.save_policy().await?;
+        if let Err(err) = enforcer.save_policy().await {
+            let _ = enforcer.add_policy(rule).await;
+            return Err(err.into());
+        }
         Ok(true)
     }
 }
@@ -826,13 +908,28 @@ impl crate::PolicyEngine {
 }
 
 /// Map the public `(principal, action, resource)` order to Casbin's
-/// `(subject, object, action)` request order.
-fn casbin_rule(principal: &str, action: &str, resource: &str) -> Vec<String> {
-    vec![
+/// `(subject, object, action)` request order, rejecting CSV/newline injection.
+fn casbin_rule(principal: &str, action: &str, resource: &str) -> Result<Vec<String>> {
+    for (field, value) in [
+        ("principal", principal),
+        ("action", action),
+        ("resource", resource),
+    ] {
+        if value.trim().is_empty()
+            || value
+                .bytes()
+                .any(|b| matches!(b, b',' | b'\n' | b'\r' | b'\0'))
+        {
+            anyhow::bail!(
+                "invalid Casbin {field}: must be non-empty and contain no CSV delimiters or control characters"
+            );
+        }
+    }
+    Ok(vec![
         principal.to_string(),
         resource.to_string(),
         action.to_string(),
-    ]
+    ])
 }
 
 #[cfg(test)]

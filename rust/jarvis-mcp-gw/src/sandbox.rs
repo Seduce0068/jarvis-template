@@ -257,9 +257,18 @@ impl Sandbox {
         let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
         let mut redirects = 0usize;
         loop {
-            let dest = ensure_public_host(&url).await?;
-            // Applied on every hop, so a redirect cannot escape the allowlist.
+            // Applied before DNS resolution on every hop, so disallowed hosts
+            // cannot trigger outbound DNS lookups (exfiltration / oracle) and
+            // redirects cannot escape the allowlist.
             ensure_host_allowed(&url, allowlist)?;
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(client_error("web.fetch timed out"));
+            }
+            let dest = client_context(
+                tokio::time::timeout(remaining, ensure_public_host(&url)).await,
+                "web.fetch timed out".to_string(),
+            )??;
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
                 return Err(client_error("web.fetch timed out"));
@@ -385,6 +394,7 @@ impl Sandbox {
         git_args: &[&str],
     ) -> Result<Value> {
         let path = self.resolve_path(args)?;
+        reject_git_file_redirect(&path)?;
         let timeout = Duration::from_millis(tool_config.timeout_ms);
         let mut cmd = Command::new("git");
         // Disable config-driven command execution (fsmonitor, external diff,
@@ -404,6 +414,15 @@ impl Sandbox {
             .args(git_args);
         // P0-5: do not leak service secrets (BWS_ACCESS_TOKEN) to children.
         crate::subprocess::apply_minimal_env(&mut cmd);
+        // Isolate git from host/user configs and stop repository discovery at
+        // the workspace boundary so `git -C` cannot climb into parent repos.
+        cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        if let Ok(base) = std::fs::canonicalize(&self.base_dir)
+            && let Some(parent) = base.parent()
+        {
+            cmd.env("GIT_CEILING_DIRECTORIES", parent);
+        }
         // (b) A dropped `Child` does not terminate its process in tokio 1.x.
         // Kill-on-drop is a backstop for early returns; the timeout path also
         // kills and reaps explicitly (see `collect_child_output`).
@@ -909,14 +928,31 @@ fn fetch_client_for_dest(dest: &ValidatedDest, base: &reqwest::Client) -> Result
     }
 }
 
+fn reject_git_file_redirect(path: &Path) -> Result<()> {
+    let dot_git = path.join(".git");
+    if let Ok(meta) = std::fs::symlink_metadata(&dot_git)
+        && !meta.is_dir()
+    {
+        return Err(client_error(
+            ".git file or symlink is not permitted in sandboxed git inspection",
+        ));
+    }
+    Ok(())
+}
+
 fn is_textual_content_type(content_type: &str) -> bool {
-    let ct = content_type.to_ascii_lowercase();
-    ct.starts_with("text/")
-        || ct.contains("json")
-        || ct.contains("xml")
-        || ct.contains("xhtml")
-        || ct.contains("javascript")
-        || ct.contains("ecmascript")
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    media_type.starts_with("text/")
+        || media_type.contains("json")
+        || media_type.contains("xml")
+        || media_type.contains("xhtml")
+        || media_type.contains("javascript")
+        || media_type.contains("ecmascript")
 }
 
 /// Pure guard for the `web.fetch` redirect cap. Keeping the boundary check
@@ -1812,5 +1848,70 @@ mod tests {
             invalid_utf8.to_string().contains("decode UTF-8"),
             "{invalid_utf8}"
         );
+    }
+
+    #[test]
+    fn textual_content_type_ignores_parameters() {
+        assert!(is_textual_content_type("application/json; charset=utf-8"));
+        assert!(is_textual_content_type("text/plain; charset=utf-8"));
+        assert!(!is_textual_content_type(
+            "application/octet-stream; name=\"data.json\""
+        ));
+        assert!(!is_textual_content_type("image/png; filename=\"icon.xml\""));
+    }
+
+    #[tokio::test]
+    async fn web_fetch_checks_egress_allowlist_before_dns_lookup() {
+        let dir = std::env::temp_dir().join(format!(
+            "jarvis_mcp_gw_egress_order_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let sandbox = Sandbox {
+            base_dir: dir.clone(),
+            egress_allowlist: EgressAllowlist::DenyAll,
+        };
+        let tool = crate::allowlist::AllowedTool {
+            name: "web.fetch".into(),
+            description: "fetch".into(),
+            requires_approval: false,
+            allowed_principals: vec![],
+            max_args_size: 4096,
+            timeout_ms: 2_000,
+        };
+        let err = sandbox
+            .execute(
+                "web.fetch",
+                serde_json::json!({"url": "https://nonexistent.invalid/secret"}),
+                &tool,
+            )
+            .await
+            .expect_err("empty allowlist must reject before DNS lookup");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            err.to_string()
+                .contains("egress allowlist is empty or invalid"),
+            "expected egress policy rejection before DNS lookup, got: {err}"
+        );
+    }
+
+    #[test]
+    fn reject_git_file_redirect_blocks_gitdir_pointer_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "jarvis_mcp_gw_gitdir_block_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(dir.join(".git"), "gitdir: /etc\n").expect("write .git file");
+        let err = reject_git_file_redirect(&dir).expect_err(".git file must be rejected");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(err.to_string().contains(".git file"), "{err}");
+
+        let normal =
+            std::env::temp_dir().join(format!("jarvis_mcp_gw_gitdir_ok_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(normal.join(".git")).expect("mkdir .git");
+        let res = reject_git_file_redirect(&normal);
+        let _ = std::fs::remove_dir_all(&normal);
+        assert!(res.is_ok());
     }
 }

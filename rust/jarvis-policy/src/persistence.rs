@@ -260,12 +260,12 @@ const LOAD_DECISION_SQL: &str = "SELECT decision, decided_by, reason, decided_at
                                    FROM approval_requests \
                                   WHERE id = $1 AND decided_at IS NOT NULL";
 
-fn recorded_from_row(row: &tokio_postgres::Row) -> RecordedDecision {
-    RecordedDecision {
-        decision: row.get("decision"),
-        decided_by: row.get("decided_by"),
-        reason: row.get("reason"),
-    }
+fn recorded_from_row(row: &tokio_postgres::Row) -> Result<RecordedDecision, tokio_postgres::Error> {
+    Ok(RecordedDecision {
+        decision: row.try_get("decision")?,
+        decided_by: row.try_get("decided_by")?,
+        reason: row.try_get("reason")?,
+    })
 }
 
 /// Probe on the connection generation that just ran the (failed) transaction.
@@ -274,7 +274,7 @@ async fn read_decision_on_client(
     id: Uuid,
 ) -> Result<Option<RecordedDecision>, tokio_postgres::Error> {
     let row = client.query_opt(READ_DECISION_SQL, &[&id]).await?;
-    Ok(row.as_ref().map(recorded_from_row))
+    row.as_ref().map(recorded_from_row).transpose()
 }
 
 /// Probe inside the still-open transaction of a zero-row CAS. Reading through
@@ -285,7 +285,7 @@ async fn read_decision_in_tx(
     id: Uuid,
 ) -> Result<Option<RecordedDecision>, tokio_postgres::Error> {
     let row = tx.query_opt(READ_DECISION_SQL, &[&id]).await?;
-    Ok(row.as_ref().map(recorded_from_row))
+    row.as_ref().map(recorded_from_row).transpose()
 }
 
 /// One connection generation: the client plus the task driving its socket.
@@ -582,10 +582,10 @@ impl PgApprovalPersistence {
                     );
                 };
 
-                let principal: String = row.get("principal");
-                let action: String = row.get("action");
-                let resource: String = row.get("resource");
-                let context: serde_json::Value = row.get("context");
+                let principal: String = row.try_get("principal")?;
+                let action: String = row.try_get("action")?;
+                let resource: String = row.try_get("resource")?;
+                let context: serde_json::Value = row.try_get("context")?;
                 let event_id = Uuid::new_v4();
                 let correlation_id = id.to_string();
 
@@ -777,18 +777,40 @@ impl ApprovalPersistence for PgApprovalPersistence {
 
             match result {
                 Ok(rows) => {
-                    return Ok(rows
-                        .into_iter()
-                        .map(|row| ApprovalRequest {
-                            id: row.get("id"),
-                            principal: row.get("principal"),
-                            action: row.get("action"),
-                            resource: row.get("resource"),
-                            context: row.get("context"),
-                            requested_at: row.get("requested_at"),
-                            expires_at: row.get("expires_at"),
-                        })
-                        .collect());
+                    let mut pending = Vec::with_capacity(rows.len());
+                    for row in rows {
+                        let Ok(id) = row.try_get("id") else {
+                            return Err(db_failure(DbOperation::LoadPending));
+                        };
+                        let Ok(principal) = row.try_get("principal") else {
+                            return Err(db_failure(DbOperation::LoadPending));
+                        };
+                        let Ok(action) = row.try_get("action") else {
+                            return Err(db_failure(DbOperation::LoadPending));
+                        };
+                        let Ok(resource) = row.try_get("resource") else {
+                            return Err(db_failure(DbOperation::LoadPending));
+                        };
+                        let Ok(context) = row.try_get("context") else {
+                            return Err(db_failure(DbOperation::LoadPending));
+                        };
+                        let Ok(requested_at) = row.try_get("requested_at") else {
+                            return Err(db_failure(DbOperation::LoadPending));
+                        };
+                        let Ok(expires_at) = row.try_get("expires_at") else {
+                            return Err(db_failure(DbOperation::LoadPending));
+                        };
+                        pending.push(ApprovalRequest {
+                            id,
+                            principal,
+                            action,
+                            resource,
+                            context,
+                            requested_at,
+                            expires_at,
+                        });
+                    }
+                    return Ok(pending);
                 }
                 Err(_error) => {
                     // Fixed vocabulary only (I47-A): the raw error is discarded
@@ -838,10 +860,18 @@ impl ApprovalPersistence for PgApprovalPersistence {
 
             match result {
                 Ok(Some(row)) => {
-                    let decision: String = row.get("decision");
-                    let decided_by: Option<String> = row.get("decided_by");
-                    let reason: Option<String> = row.get("reason");
-                    let decided_at: DateTime<Utc> = row.get("decided_at");
+                    let Ok(Some(decision)) = row.try_get::<_, Option<String>>("decision") else {
+                        return Ok(None);
+                    };
+                    let Ok(decided_by) = row.try_get::<_, Option<String>>("decided_by") else {
+                        return Ok(None);
+                    };
+                    let Ok(reason) = row.try_get::<_, Option<String>>("reason") else {
+                        return Ok(None);
+                    };
+                    let Ok(decided_at) = row.try_get::<_, DateTime<Utc>>("decided_at") else {
+                        return Ok(None);
+                    };
                     let rebuilt = decision_from_columns(
                         &decision,
                         decided_by.as_deref(),

@@ -15,7 +15,7 @@ use hmac::{Hmac, Mac};
 use jarvis_core::{BareJson, EventSource, UnifiedEvent};
 use serde_json::Value;
 use sha2::Sha256;
-use std::collections::HashMap;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -218,10 +218,48 @@ const WEBHOOK_TIMESTAMP_SKEW_SECS: i64 = 300;
 const WEBHOOK_DELIVERY_MAX_LEN: usize = 128;
 
 /// How long an accepted delivery id stays in the replay table.
-const WEBHOOK_REPLAY_WINDOW: Duration = Duration::from_secs(600);
+/// Strictly larger than `2 * WEBHOOK_TIMESTAMP_SKEW_SECS` (600s) so a signed
+/// delivery at the future-skew edge cannot age out of the replay table while
+/// its timestamp is still accepted as fresh.
+const WEBHOOK_REPLAY_WINDOW: Duration = Duration::from_secs(660);
 
 /// Hard cap on the replay table so signed traffic cannot grow it without bound.
 const WEBHOOK_REPLAY_CAPACITY: usize = 4096;
+
+#[derive(Debug, Default)]
+struct ReplayTable {
+    order: VecDeque<(Instant, String)>,
+    seen: HashSet<String>,
+}
+
+impl ReplayTable {
+    fn len(&self) -> usize {
+        self.seen.len()
+    }
+
+    fn contains(&self, delivery: &str) -> bool {
+        self.seen.contains(delivery)
+    }
+
+    fn purge_expired(&mut self, now: Instant) {
+        while let Some((at, _)) = self.order.front() {
+            if now.duration_since(*at) >= WEBHOOK_REPLAY_WINDOW {
+                if let Some((_, expired)) = self.order.pop_front() {
+                    self.seen.remove(&expired);
+                }
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeliveryOutcome {
+    Accepted,
+    Replayed,
+    CapacityExhausted,
+}
 
 /// Authentication and replay-protection state for the 8085 webhook router.
 ///
@@ -231,7 +269,7 @@ const WEBHOOK_REPLAY_CAPACITY: usize = 4096;
 struct WebhookAuth {
     token: crate::http::AuthState,
     signing_secret: Option<String>,
-    seen_deliveries: Arc<Mutex<HashMap<String, Instant>>>,
+    seen_deliveries: Arc<Mutex<ReplayTable>>,
 }
 
 impl WebhookAuth {
@@ -239,7 +277,7 @@ impl WebhookAuth {
         Self {
             token: crate::http::AuthState::new(token.as_deref()),
             signing_secret: crate::config::effective_secret(signing_secret),
-            seen_deliveries: Arc::new(Mutex::new(HashMap::new())),
+            seen_deliveries: Arc::new(Mutex::new(ReplayTable::default())),
         }
     }
 
@@ -255,29 +293,26 @@ impl WebhookAuth {
         self.token.is_configured() || self.signing_secret.is_some()
     }
 
-    /// Record `delivery` as seen; `false` means it was already accepted inside
-    /// the replay window. The lock is held for this synchronous section only.
-    fn accept_delivery(&self, delivery: &str) -> bool {
+    /// Record `delivery` as seen. Returns `Replayed` if already accepted inside
+    /// the replay window, or `CapacityExhausted` (fail-closed) when the table
+    /// is full of unexpired deliveries.
+    fn accept_delivery(&self, delivery: &str) -> DeliveryOutcome {
         let now = Instant::now();
-        let mut seen = match self.seen_deliveries.lock() {
+        let mut table = match self.seen_deliveries.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        seen.retain(|_, at| now.duration_since(*at) < WEBHOOK_REPLAY_WINDOW);
-        if seen.contains_key(delivery) {
-            return false;
+        table.purge_expired(now);
+        if table.contains(delivery) {
+            return DeliveryOutcome::Replayed;
         }
-        if seen.len() >= WEBHOOK_REPLAY_CAPACITY {
-            let oldest = seen
-                .iter()
-                .min_by_key(|(_, at)| **at)
-                .map(|(id, _)| id.clone());
-            if let Some(oldest) = oldest {
-                seen.remove(&oldest);
-            }
+        if table.len() >= WEBHOOK_REPLAY_CAPACITY {
+            return DeliveryOutcome::CapacityExhausted;
         }
-        seen.insert(delivery.to_owned(), now);
-        true
+        let owned = delivery.to_owned();
+        table.seen.insert(owned.clone());
+        table.order.push_back((now, owned));
+        DeliveryOutcome::Accepted
     }
 }
 
@@ -402,13 +437,24 @@ async fn require_webhook_auth(
             "invalid_signature",
         ));
     }
-    if !auth.accept_delivery(&delivery) {
-        return Err(reject_webhook(
-            &parts.method,
-            parts.uri.path(),
-            StatusCode::CONFLICT,
-            "replayed_delivery",
-        ));
+    match auth.accept_delivery(&delivery) {
+        DeliveryOutcome::Accepted => {}
+        DeliveryOutcome::Replayed => {
+            return Err(reject_webhook(
+                &parts.method,
+                parts.uri.path(),
+                StatusCode::CONFLICT,
+                "replayed_delivery",
+            ));
+        }
+        DeliveryOutcome::CapacityExhausted => {
+            return Err(reject_webhook(
+                &parts.method,
+                parts.uri.path(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "replay_table_full",
+            ));
+        }
     }
     Ok(next
         .run(Request::from_parts(parts, Body::from(bytes)))
@@ -1978,31 +2024,39 @@ mod tests {
         }
     }
 
-    /// The replay table is a hard-bounded structure: it evicts the oldest
-    /// entry instead of growing past `WEBHOOK_REPLAY_CAPACITY`.
+    /// The replay table is a hard-bounded structure: when full of unexpired
+    /// deliveries, it fails closed instead of evicting unexpired entries
+    /// (which would allow replaying still-fresh deliveries).
     #[test]
     fn webhook_auth_replay_table_stays_bounded_and_evicts_the_oldest() {
         let auth = WebhookAuth::new(Some(WEBHOOK_TEST_TOKEN.to_owned()), None);
         for index in 0..WEBHOOK_REPLAY_CAPACITY {
-            assert!(auth.accept_delivery(&format!("delivery-{index}")));
+            assert_eq!(
+                auth.accept_delivery(&format!("delivery-{index}")),
+                DeliveryOutcome::Accepted
+            );
         }
         {
             let seen = auth.seen_deliveries.lock().expect("replay mutex");
             assert_eq!(seen.len(), WEBHOOK_REPLAY_CAPACITY);
         }
 
-        assert!(auth.accept_delivery("delivery-overflow"));
+        assert_eq!(
+            auth.accept_delivery("delivery-overflow"),
+            DeliveryOutcome::CapacityExhausted
+        );
         {
             let seen = auth.seen_deliveries.lock().expect("replay mutex");
             assert_eq!(seen.len(), WEBHOOK_REPLAY_CAPACITY);
             assert!(
-                !seen.contains_key("delivery-0"),
-                "the oldest delivery must be evicted, not the table grown"
+                seen.contains("delivery-0"),
+                "unexpired deliveries must not be evicted on capacity overflow"
             );
         }
-        assert!(
+        assert_eq!(
             auth.accept_delivery("delivery-0"),
-            "an evicted delivery id is accepted again"
+            DeliveryOutcome::Replayed,
+            "an unexpired delivery id must remain rejected as replayed"
         );
     }
 }

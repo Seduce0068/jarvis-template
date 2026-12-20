@@ -28,11 +28,29 @@ const MAX_PII_CONFIG_BYTES: u64 = 1024 * 1024;
 async fn read_pii_config_bounded(path: &str) -> std::io::Result<String> {
     use tokio::io::AsyncReadExt;
 
+    let symlink_meta = tokio::fs::symlink_metadata(path).await?;
+    if !symlink_meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "PII config path is not a regular file",
+        ));
+    }
+    if symlink_meta.len() > MAX_PII_CONFIG_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "PII config file exceeds maximum allowed size",
+        ));
+    }
+
     let file = tokio::fs::File::open(path).await?;
-    if let Ok(meta) = file.metadata().await
-        && meta.is_file()
-        && meta.len() > MAX_PII_CONFIG_BYTES
-    {
+    let meta = file.metadata().await?;
+    if !meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "PII config path is not a regular file",
+        ));
+    }
+    if meta.len() > MAX_PII_CONFIG_BYTES {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "PII config file exceeds maximum allowed size",
@@ -223,17 +241,22 @@ impl PiiFilter {
     /// the last value overwrite earlier ones and silently drop data. Every
     /// collision gets a numeric suffix so all original values survive, while
     /// the emitted keys never contain the PII that produced them.
-    fn unique_key(map: &Map<String, Value>, base: String) -> String {
+    fn unique_key(
+        map: &Map<String, Value>,
+        next_suffix: &mut HashMap<String, usize>,
+        base: String,
+    ) -> String {
         if !map.contains_key(&base) {
             return base;
         }
-        let mut suffix = 1usize;
+        let mut suffix = next_suffix.get(&base).copied().unwrap_or(1);
         loop {
             let candidate = format!("{}#{}", base, suffix);
+            suffix += 1;
             if !map.contains_key(&candidate) {
+                next_suffix.insert(base, suffix);
                 return candidate;
             }
-            suffix += 1;
         }
     }
 
@@ -256,6 +279,7 @@ impl PiiFilter {
                 // key against what has already been inserted before writing,
                 // so no value is lost to a last-write-wins collision.
                 let mut rebuilt = Map::new();
+                let mut next_suffix: HashMap<String, usize> = HashMap::new();
                 for (key, mut v) in std::mem::take(obj) {
                     let base_key = if self.is_pii(&key) {
                         self.redact_string(&key)
@@ -263,7 +287,7 @@ impl PiiFilter {
                         key
                     };
                     self.filter_value(&mut v, depth + 1)?;
-                    let unique_key = Self::unique_key(&rebuilt, base_key);
+                    let unique_key = Self::unique_key(&rebuilt, &mut next_suffix, base_key);
                     rebuilt.insert(unique_key, v);
                 }
                 *obj = rebuilt;

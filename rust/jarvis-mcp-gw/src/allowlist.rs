@@ -28,14 +28,42 @@ pub struct AllowList {
     allowed_principals: std::sync::RwLock<HashSet<String>>,
 }
 
+const MAX_ALLOWLIST_BYTES: u64 = 1024 * 1024;
+
+async fn read_allowlist_bounded(path: &str) -> Result<String> {
+    use tokio::io::AsyncReadExt;
+
+    let meta = fs::metadata(path)
+        .await
+        .with_context(|| format!("failed to inspect allowlist: {path}"))?;
+    if !meta.is_file() {
+        bail!("allowlist path is not a regular file: {path}");
+    }
+    if meta.len() > MAX_ALLOWLIST_BYTES {
+        bail!("allowlist exceeds maximum allowed size: {path}");
+    }
+
+    let file = fs::File::open(path)
+        .await
+        .with_context(|| format!("failed to read allowlist: {path}"))?;
+    let mut buf = Vec::new();
+    let limit = MAX_ALLOWLIST_BYTES.saturating_add(1);
+    file.take(limit)
+        .read_to_end(&mut buf)
+        .await
+        .with_context(|| format!("failed to read allowlist: {path}"))?;
+    if buf.len() as u64 > MAX_ALLOWLIST_BYTES {
+        bail!("allowlist exceeds maximum allowed size: {path}");
+    }
+    String::from_utf8(buf).with_context(|| format!("allowlist is not valid UTF-8: {path}"))
+}
+
 impl AllowList {
     pub async fn new(config: &crate::config::McpGatewayConfig) -> Result<Self> {
         // Fail loudly on a missing or malformed allowlist: silently
         // defaulting to an empty allowlist would leave the gateway running
         // while denying every tool, and would hide configuration typos.
-        let content = fs::read_to_string(&config.allowlist_path)
-            .await
-            .with_context(|| format!("failed to read allowlist: {}", config.allowlist_path))?;
+        let content = read_allowlist_bounded(&config.allowlist_path).await?;
         let allowlist_config: AllowListConfig = toml::from_str(&content)
             .with_context(|| format!("failed to parse allowlist: {}", config.allowlist_path))?;
 

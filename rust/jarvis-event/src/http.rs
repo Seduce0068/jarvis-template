@@ -286,16 +286,25 @@ async fn opencode_reachable(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return false;
     };
-    let Some(host) = parsed.host_str() else {
+    let Some(raw_host) = parsed.host_str() else {
         return false;
     };
     let port = parsed.port_or_known_default().unwrap_or(80);
+    // `Url::host_str()` wraps IPv6 literals in `[...]` (e.g. `[::1]`), which
+    // `TcpStream::connect((host, port))` cannot resolve via getaddrinfo.
+    let unbracketed = raw_host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(raw_host);
+    let connect = async {
+        if let Ok(ip) = unbracketed.parse::<std::net::IpAddr>() {
+            tokio::net::TcpStream::connect(std::net::SocketAddr::from((ip, port))).await
+        } else {
+            tokio::net::TcpStream::connect((unbracketed, port)).await
+        }
+    };
     matches!(
-        tokio::time::timeout(
-            OPENCODE_PROBE_TIMEOUT,
-            tokio::net::TcpStream::connect((host, port)),
-        )
-        .await,
+        tokio::time::timeout(OPENCODE_PROBE_TIMEOUT, connect).await,
         Ok(Ok(_))
     )
 }
@@ -606,6 +615,19 @@ mod tests {
         assert!(
             !SRC.contains(ENV_KEY),
             "http.rs must not resolve the OpenCode URL env var directly"
+        );
+    }
+
+    #[tokio::test]
+    async fn opencode_reachable_supports_ipv6_loopback_literal() {
+        let Ok(listener) = tokio::net::TcpListener::bind("[::1]:0").await else {
+            return;
+        };
+        let port = listener.local_addr().expect("local_addr").port();
+        let url = format!("http://[::1]:{port}");
+        assert!(
+            opencode_reachable(&url).await,
+            "IPv6 literal URL must be reachable when listener is bound: {url}"
         );
     }
 }

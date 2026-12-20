@@ -83,26 +83,17 @@ pub const APPROVAL_EXPIRED_BODY: &str = "approval request expired";
 /// compile-time fact rather than a comment.
 pub const DEFAULT_APPROVAL_TIMEOUT_SECS: u64 = 300;
 
-/// Compare two strings in constant time, with no early exit on a mismatch.
+/// Compare two strings in constant time over their fixed-size SHA-256 digests.
 ///
-/// The loop covers the longer input and pads the shorter one, so neither a
-/// content mismatch nor a length mismatch short-circuits. This is the one
-/// primitive used by the context HTTP gate and gRPC ingress (and the same
-/// shape used by the other token gates). Moved here unchanged from
-/// `jarvis-context` so no transport keeps a private copy that can drift.
+/// Hashing both operands to `[u8; 32]` absorbs their lengths into the digest
+/// so the XOR fold always scans exactly 32 bytes regardless of either input's
+/// length, avoiding length-dependent loop timing leaks.
 pub fn constant_time_eq(a: &str, b: &str) -> bool {
-    let a = a.as_bytes();
-    let b = b.as_bytes();
-    let max = a.len().max(b.len());
-    let mut diff = a.len() ^ b.len();
-    for (x, y) in a
-        .iter()
-        .map(Some)
-        .chain(std::iter::repeat(None))
-        .zip(b.iter().map(Some).chain(std::iter::repeat(None)))
-        .take(max)
-    {
-        diff |= (x.copied().unwrap_or(0) ^ y.copied().unwrap_or(0)) as usize;
+    let left: [u8; 32] = sha256_digest(a);
+    let right: [u8; 32] = sha256_digest(b);
+    let mut diff: u8 = 0;
+    for (x, y) in left.iter().zip(right.iter()) {
+        diff |= std::hint::black_box(x ^ y);
     }
     diff == 0
 }

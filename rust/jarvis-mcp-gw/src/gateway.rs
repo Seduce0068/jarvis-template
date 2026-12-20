@@ -337,11 +337,17 @@ fn resolve_target<'a>(
     })
 }
 
+const MAX_REGISTERED_SERVERS: usize = 64;
+
 pub struct Gateway {
     allowlist: Arc<crate::allowlist::AllowList>,
     sandbox: Arc<crate::sandbox::Sandbox>,
     /// Upstream MCP servers keyed by registration name.
     servers: RwLock<HashMap<String, Arc<RegisteredServer>>>,
+    /// Tools claimed by a `Configured` upstream (tool name -> server name).
+    /// Prevents fail-open fallback to the native sandbox after a configured
+    /// upstream crashes and is reaped from `servers`.
+    shadowed_native_tools: RwLock<HashMap<String, String>>,
     /// Constraints for the runtime registration RPC (Issue #5).
     registration_policy: RuntimeRegistrationPolicy,
 }
@@ -371,6 +377,7 @@ impl Gateway {
             allowlist,
             sandbox,
             servers: RwLock::new(HashMap::new()),
+            shadowed_native_tools: RwLock::new(HashMap::new()),
             registration_policy,
         })
     }
@@ -428,6 +435,12 @@ impl Gateway {
 
         if let Some(server) = server {
             return call_registered_tool(&server, tool, args, &tool_config).await;
+        }
+
+        if let Some(owner) = self.shadowed_native_tools.read().await.get(tool).cloned() {
+            return Err(client_error(format!(
+                "MCP server '{owner}' backing tool '{tool}' is no longer running"
+            )));
         }
 
         // Fall back to the native Rust handler (runtime-agnostic, ADR-0002).
@@ -530,12 +543,19 @@ impl Gateway {
             RegistrationMode::Runtime => {
                 // Fail before spawning anything: the caller may be replacing a
                 // live registration, which runtime mode never permits.
-                if self.servers.read().await.contains_key(name) {
+                let servers = self.servers.read().await;
+                if servers.contains_key(name) {
                     return Err(client_error(format!(
                         "MCP server '{name}' is already registered; runtime \
                          replacement is refused"
                     )));
                 }
+                if servers.len() >= MAX_REGISTERED_SERVERS {
+                    return Err(client_error(format!(
+                        "maximum registered MCP server limit ({MAX_REGISTERED_SERVERS}) reached"
+                    )));
+                }
+                drop(servers);
                 self.registration_policy.authorize_program(program)?
             }
             RegistrationMode::Configured => PathBuf::from(program),
@@ -718,11 +738,18 @@ impl Gateway {
         // exclude a concurrent registration of the same name. Runtime mode
         // never replaces a live registration, so this registration is refused
         // and its child (dropped with `liveness`) is reaped.
-        if mode == RegistrationMode::Runtime && servers.contains_key(name) {
-            return Err(client_error(format!(
-                "MCP server '{name}' is already registered; runtime replacement \
-                 is refused"
-            )));
+        if mode == RegistrationMode::Runtime {
+            if servers.contains_key(name) {
+                return Err(client_error(format!(
+                    "MCP server '{name}' is already registered; runtime replacement \
+                     is refused"
+                )));
+            }
+            if servers.len() >= MAX_REGISTERED_SERVERS {
+                return Err(client_error(format!(
+                    "maximum registered MCP server limit ({MAX_REGISTERED_SERVERS}) reached"
+                )));
+            }
         }
 
         // `execute` resolves a tool with `servers.values().find(...)`. If two
@@ -749,6 +776,14 @@ impl Gateway {
                  Each tool name may be advertised by only one server; the first registration wins.",
                 conflicts.join(", ")
             )));
+        }
+
+        if mode == RegistrationMode::Configured {
+            let mut shadowed = self.shadowed_native_tools.write().await;
+            shadowed.retain(|_, owner| owner != name);
+            for tool in &tool_names {
+                shadowed.insert(tool.clone(), name.to_string());
+            }
         }
 
         let previous = servers.insert(

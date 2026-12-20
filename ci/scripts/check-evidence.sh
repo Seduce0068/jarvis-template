@@ -722,6 +722,6 @@ for e in errors:
 PY
 )
 
-printf '%s\n' "${result%%$'\n'*}"
-grep '^ERROR:' <<<"$result" | head -n 20 || true
-grep -q '^ok=[0-9]* errors=0$' <<<"$result"
+echo "$result" | head -1
+echo "$result" | grep '^ERROR:' | head -20 || true
+echo "$result" | grep -q '^ok=[0-9]* errors=0$'
