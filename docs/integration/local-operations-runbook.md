@@ -44,7 +44,7 @@ Tailscale 経由）。
 
 `qdrant` / `postgresql` は共有の基盤サービスなので、コアサービスの
 停止・再起動時に毎回止める必要はない。`jarvis-migrations.service` は
-共有マイグレーション（001〜005）を適用する oneshot で、
+共有マイグレーション（001〜007）を適用する oneshot で、
 `jarvis-context.service` がバイナリ埋込の sqlx migrate で最終適用する。
 `jarvis-policy.service` は `jarvis-context.service` への依存を持たない
 （context が policy に依存するため、相互依存で cycle になるのを避ける）。

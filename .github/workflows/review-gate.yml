@@ -17,12 +17,12 @@ on:
         required: true
         type: number
       runner:
-        description: "Execution runner (default: ubuntu-latest)"
+        description: "Execution runner (default: self-hosted)"
         type: choice
-        default: ubuntu-latest
+        default: self-hosted
         options:
-          - ubuntu-latest
           - self-hosted
+          - ubuntu-latest
 
 permissions:
   contents: read
@@ -35,7 +35,7 @@ concurrency:
 jobs:
   gate-check:
     name: Read-only gate check
-    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || 'self-hosted' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -63,7 +63,7 @@ jobs:
         run: |
           auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           git -c "http.https://github.com/.extraheader=${auth_header}" \
-            fetch --no-tags --depth=1 origin main || true
+            fetch --no-tags --depth=1 origin master || true
       - name: Install cargo-audit (pinned via Makefile)
         # Single source of truth: Makefile CARGO_AUDIT_VERSION (same as ci.yml).
         # The version probe keeps this idempotent on reused runners; --locked
@@ -85,4 +85,4 @@ jobs:
         # fmt / check / test / clippy / UI / secret scan / safety guards.
         # R6: pass an explicit base so the markdownlint gate does not no-op on
         # this clean PR-head checkout (ci.yml uses the same pattern).
-        run: MD_LINT_BASE=origin/main make ci-local
+        run: MD_LINT_BASE=origin/master make ci-local
