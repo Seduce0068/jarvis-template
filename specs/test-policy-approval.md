@@ -13,6 +13,8 @@ generated:
 status: draft
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 適合形態は `tailored` のみ。ASVS / SP 800-53 / Common Criteria への
 適合宣言は行わない。本ファイルは仕様のみで、テストコードは含まない。
 
@@ -356,9 +358,9 @@ ASVS は v5.0.0、SP 800-53 は Release 5.2、CC は ISO/IEC 15408-3:2022
 ## 既存テストとの対応
 
 既存テストは保持しつつ回帰テストを追加した。主な対応は
-[approval.rs](../rust/jarvis-policy/src/approval.rs),
+[approval.rs](../rust/jarvis-policy/src/approval/mod.rs),
 [kill_switch.rs](../rust/jarvis-policy/src/kill_switch.rs),
-[http.rs](../rust/jarvis-policy/src/http.rs),
+[http.rs](../rust/jarvis-policy/src/http/mod.rs),
 [lib.rs](../rust/jarvis-policy/src/lib.rs) を参照。
 A-M18 (TC-K4) は poison 検知 / persist 失敗 / deactivate エラー伝播の
 回帰テストでカバー済み（49 テスト、エビデンス生成時点のスナップショット）。
@@ -376,7 +378,7 @@ I46-A (Round 44) の commit_gate 1 回化は
 への変更を提案する。TC-K5 の UI 側は
 [approvals.rs](../ui/src/approvals.rs) の
 `status_for_decision_with_kill_switch` と
-[policy_client.rs](../ui/src/policy_client.rs) の health プローブでカバーする。
+[policy_client.rs](../ui/src/policy_client/mod.rs) の health プローブでカバーする。
 
 文中のテスト件数（本ファイルおよび他 spec の「14 テスト」等）は
 エビデンス生成時点のスナップショットであり、現時点の実測値ではない。
@@ -389,11 +391,11 @@ I46-A (Round 44) の commit_gate 1 回化は
 （固定本文 `APPROVAL_EXPIRED_BODY`）に分離する TC-D3 を追加した。
 根拠となる既存テスト関数は次のとおりで、新規テスト関数の追加は不要。
 
-- [http.rs](../rust/jarvis-policy/src/http.rs) の
+- [http.rs](../rust/jarvis-policy/src/http/mod.rs) の
   `expired_approval_maps_to_gone_without_reusing_409_bodies`
   — `ApprovalError::Expired` が 410 Gone へ写像され、固定本文が
   `ALREADY_DECIDED` / `KILL_SWITCH` の 409 本文と不一致であることを検証。
-- [approval.rs](../rust/jarvis-policy/src/approval.rs) の
+- [approval.rs](../rust/jarvis-policy/src/approval/mod.rs) の
   `expired_decide_reports_expired_without_stamping_or_committing`
   — 期限切れ決定がスタンプ・永続化・watch 通知を行わないことを検証。
 - [jarvis-core/src/lib.rs](../rust/jarvis-core/src/lib.rs) の
@@ -402,18 +404,18 @@ I46-A (Round 44) の commit_gate 1 回化は
 
 ### /health 固定本文の根拠 (TC-H1 / TC-H2 / REQ-16〜REQ-18)
 
-[http.rs](../rust/jarvis-policy/src/http.rs) の `health()` は kill switch →
+[http.rs](../rust/jarvis-policy/src/http/mod.rs) の `health()` は kill switch →
 policy source 不在 → 正常の順に判定し、3 種類の共有固定本文のみを返す。
 根拠となる既存テストは次のとおりで、新規テスト関数の追加は不要。
 
-- [http.rs](../rust/jarvis-policy/src/http.rs) の
+- [http.rs](../rust/jarvis-policy/src/http/mod.rs) の
   `health_wire_bodies_match_core_constants`
   — 3 本文が `jarvis-core` の共有定数とバイト単位で一致し、実際の `/health`
   応答が kill switch / policy 不在 / 正常でそれぞれ固定本文になることを検証。
-- [http.rs](../rust/jarvis-policy/src/http.rs) の
+- [http.rs](../rust/jarvis-policy/src/http/mod.rs) の
   `health_wire_vocabulary_matches_core_constants` / `health_reports_ok_without_reason_when_service_is_healthy`
   — 語彙と正常時 200 の契約を検証。
-- [policy_client.rs](../ui/src/policy_client.rs) の health probe テスト
+- [policy_client.rs](../ui/src/policy_client/mod.rs) の health probe テスト
   — 完全一致以外（前後空白・未知本文・読取不能）が fail-closed へ倒れることを
   検証（UI 仕様 REQ-26 / REQ-27 を参照）。
 

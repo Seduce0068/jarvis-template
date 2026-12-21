@@ -17,6 +17,8 @@ generated:
   at: "2026-11-18T06:34:00+09:00"
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 ## Context
 
 現在、以下の2ドキュメントが独立して存在し、境界・責務・用語に重複・不整合がある。
@@ -137,6 +139,7 @@ OpenCode ではカバーできない **セキュリティ境界・ポリシー�
 > 全体の現行残タスク整理は [docs/integration/remaining-tasks.md](../docs/integration/remaining-tasks.md) を参照。
 >
 > **2026-11-15 追記（DOC-1 継続タスク参照）**: 本 ADR の未チェック/要再評価項目は backlog で個別管理する。
+>
 > - Phase 0「1Password CLI 設定・秘密情報注入確認」: 現行は `bws` 利用が主、`otelcol` 等の実機/設定整合は **SEC-1**（[remaining-tasks.md](../docs/integration/remaining-tasks.md)）で要確認。
 > - Phase 1「同一ワークスペース共有確認」: ローカル運用での現行要件・実態の確認が必要（未ID化、要再評価）。
 > - Phase 4「Grafana Cloud アラート」: 方針・設定確認が必要（継続タスク）。

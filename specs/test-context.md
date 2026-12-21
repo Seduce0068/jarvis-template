@@ -13,6 +13,8 @@ generated:
 status: draft
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 適合形態は `tailored` のみ。ASVS / SP 800-53 / Common Criteria への
 適合宣言は行わない。本ファイルは仕様のみで、テストコードは含まない。
 
@@ -289,7 +291,7 @@ REQ-15 と TC-HC1〜TC-HC3 は `/health` の固定本文契約を網羅する。
 
 既存テストは保持しつつ回帰テストを追加した。主な対応は
 [pii.rs](../rust/jarvis-context/src/pii.rs),
-[builder.rs](../rust/jarvis-context/src/builder.rs) を参照。
+[builder.rs](../rust/jarvis-context/src/builder/mod.rs) を参照。
 実行結果は `evidence/` の test-run JSON に記録する。
 
 TC-P4 (設定 fallback)、TC-C (filter→truncate 順序)、PII 境界
@@ -315,7 +317,7 @@ reason `store_unavailable` を保持する。core 側の pin は
 `health_status_vocabulary_pins_the_wire_contract` が担う。
 
 未知本文の fail-closed は共有の分類機構で担保する。
-[policy_client.rs](../ui/src/policy_client.rs) の
+[policy_client.rs](../ui/src/policy_client/mod.rs) の
 `health_probe_unexpected_200_body_fails_closed` /
 `health_probe_unexpected_503_body_fails_closed` /
 `health_probe_duplicate_key_body_fails_closed` /

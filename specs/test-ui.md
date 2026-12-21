@@ -13,6 +13,8 @@ generated:
 status: draft
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 適合形態は `tailored` のみ。ASVS / SP 800-53 / Common Criteria への
 適合宣言は行わない。本ファイルは仕様のみで、テストコードは含まない。
 
@@ -20,7 +22,7 @@ status: draft
 
 | 項目 | 内容 |
 | --- | --- |
-| test item | [approvals.rs](../ui/src/approvals.rs) と [policy_client.rs](../ui/src/policy_client.rs) |
+| test item | [approvals.rs](../ui/src/approvals.rs) と [policy_client.rs](../ui/src/policy_client/mod.rs) |
 | 根拠 | [todo.md](../todo.md) P1-9, P0-8, P3-6, P3-8 |
 | 判定基準 | 実装の観測可能挙動と既存 Rust テストの期待値 |
 | 対象外 | GPUI 実ウィンドウの目視確認、実 policy サービスとの結合 |
@@ -67,7 +69,7 @@ status: draft
 | REQ-30 | 410 本文が未知/改変/空/読取不能/409 本文なら fail-closed とし Expired を捏造しない |
 
 トークン関連の REQ-11 / REQ-19 / REQ-20 は
-[policy_client.rs](../ui/src/policy_client.rs) の scope 定数に対応する。
+[policy_client.rs](../ui/src/policy_client/mod.rs) の scope 定数に対応する。
 API scope は `JARVIS_POLICY_APPROVAL_API_TOKEN`、レガシー
 `JARVIS_POLICY_APPROVAL_TOKEN` は警告付きフォールバック、admin scope は
 `JARVIS_POLICY_APPROVAL_ADMIN_TOKEN` を読み、未設定時は API scope へ
@@ -399,7 +401,7 @@ ISO/IEC 15408-3:2022 の構成要素 ID とする。
 
 本仕様は既存 Rust テストを変更しない。既存テストとの主な対応は
 [approvals.rs](../ui/src/approvals.rs) と
-[policy_client.rs](../ui/src/policy_client.rs) を参照。
+[policy_client.rs](../ui/src/policy_client/mod.rs) を参照。
 実行結果は `evidence/` の test-run JSON に記録する。
 
 TC-U2 / TC-U3 / TC-U4 は 2026-11-18 に状態ロジックのテストを追加し
@@ -415,7 +417,7 @@ TC-U15〜TC-U18 は I50-C / I52-A / I54-A / I66-C の回帰テストに対応す
 probe fail-closed・winner 取得が根拠。I66-C では `/health` 本文の前後空白が
 `Err` → 停止側へ倒れる回帰を追加した。実測件数は evidence を参照。
 
-TC-U19 は [policy_client.rs](../ui/src/policy_client.rs) の
+TC-U19 は [policy_client.rs](../ui/src/policy_client/mod.rs) の
 `expired_410_reports_expired_without_winner_fetch` /
 `expired_410_body_confirmation_fails_closed` /
 `expired_410_unreadable_body_is_an_error` /

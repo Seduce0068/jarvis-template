@@ -12,6 +12,8 @@ generated:
   at: "2026-11-18T06:20:42+09:00"
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 ## 概要
 
 `specs/test-*.md` を変更した場合は、対応する `evidence/test-run-*.json` を
@@ -304,7 +306,7 @@ echo "== 2. 実測実行 =="
 (cd rust && cargo test -p jarvis-context --lib --locked)
 echo "== 3. 既存証跡との照合（値は出力しない） =="
 bash ci/scripts/generate-evidence.sh context --check \
-  evidence/test-run-20261120-4eb0d21232f5.json
+  evidence/test-run-20261120-cac86b35cb9e.json
 ```
 
 `--check` に渡せるのは `evidence/` 直下の
@@ -520,7 +522,7 @@ Rust サービスは `#[instrument]` に `name = ...` を指定しておらず�
 `processors.transform` が付与する `jarvis.correlation_id` はここを通過した
 スパンにしか乗らない。
 
-**スパン名追加時は filter も更新する（同じ変更で行う）。**
+スパン名追加時は filter も更新する（同じ変更で行う）。
 
 - `#[instrument]` の新規追加・関数名の変更、または
   `instrument(name = "...")` による明示名の付与を行った場合は、
