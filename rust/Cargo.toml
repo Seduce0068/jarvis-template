@@ -30,7 +30,7 @@ undocumented_unsafe_blocks = "deny"
 jarvis-core = { path = "jarvis-core" }
 
 # Async runtime
-tokio = { version = "1.54", features = ["full", "tracing"] }
+tokio = { version = "1.55", features = ["full", "tracing"] }
 async-trait = "0.1.92"
 
 # Serialization
@@ -117,7 +117,7 @@ tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-uuid-
 #   更新したことで 0.12 系は lock から消え、workspace も 0.13 に統一した。
 # - 直接依存する 4 crate（jarvis-event / jarvis-policy / jarvis-context /
 #   jarvis-mcp-gw）はすべて `reqwest = { workspace = true }` を使う。
-qdrant-client = { version = "1.20", features = ["reqwest", "uuid"] }
+qdrant-client = { version = "1.21", features = ["reqwest", "uuid"] }
 
 # Object Storage
 
