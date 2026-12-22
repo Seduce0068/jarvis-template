@@ -318,6 +318,7 @@ clippy ゲートは次の3経路に限定して表記する。
 
 - 推奨（ゲート一式）: `make ci-local`
   - 対象: Rust / UI / secret scan / safety guards
+
 - Rust 直接（Rust workspace）:
 
   ```bash

@@ -4,6 +4,8 @@ description: jarvisリポジトリ専用ワークフロー。個人ユーティ�
 disable-model-invocation: false
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 # jarvis Workflow
 
 ## 概要
@@ -48,7 +50,7 @@ cargo fmt --check && cargo clippy -- -D warnings
 ## スキル連携マトリクス
 
 | タスク | 主スキル | 補助スキル/エージェント |
-|-------|---------|----------------------|
+| ------- | --------- | ---------------------- |
 | Azureインフラ設計 | `azure-enterprise-infra-planner` | `azure-kubernetes`, `azure-rbac` |
 | Azureデプロイ準備 | `azure-prepare` | `azure-validate`, `azure-deploy` |
 | AIモデルデプロイ | `deploy-model`, `preset`, `customize` | `microsoft-foundry`, `finetuning` |
@@ -68,7 +70,7 @@ cargo fmt --check && cargo clippy -- -D warnings
 
 ## 設定ファイル位置
 
-```
+```text
 jarvis/
 ├── .cursor/
 │   ├── rules/
@@ -111,7 +113,7 @@ alwaysApply: true
 ## トラブルシューティング
 
 | 症状 | 確認事項 | 対処 |
-|------|---------|------|
+| ------ | --------- | ------ |
 | スキルが適用されない | `description` にキーワード含むか | キーワード追加 or 明示的呼び出し |
 | フックが動かない | `hooks.json` 構文 / マッチャーパターン | JSON検証 / 正規表現確認 |
 | ルール競合 | `alwaysApply: true` 複数存在 | 優先順位整理 / 統合 |

@@ -7,3 +7,16 @@ repos:
     rev: v1.10.1
     hooks:
       - id: betterleaks
+  # Enable with `pre-commit install --hook-type pre-push`. Do not set
+  # core.hooksPath=.githooks: it conflicts with pre-commit's hook management
+  # and disables the pre-commit secret gate above.
+  - repo: local
+    hooks:
+      - id: lint-pre-push
+        name: lint changed files (pre-push)
+        entry: .githooks/pre-push
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages:
+          - pre-push

@@ -13,6 +13,8 @@ generated:
 status: draft
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 適合形態は `tailored` のみ。ASVS / SP 800-53 / Common Criteria への
 適合宣言は行わない。本ファイルは仕様のみで、テストコードは含まない。
 
@@ -319,7 +321,7 @@ reason `opencode_unavailable` を保持する。core 側の pin は
 `health_status_vocabulary_pins_the_wire_contract` が担う。
 
 未知本文の fail-closed は共有の分類機構で担保する。
-[policy_client.rs](../ui/src/policy_client.rs) の
+[policy_client.rs](../ui/src/policy_client/mod.rs) の
 `health_probe_unexpected_200_body_fails_closed` /
 `health_probe_unexpected_503_body_fails_closed` /
 `health_probe_duplicate_key_body_fails_closed` /

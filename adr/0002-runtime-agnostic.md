@@ -12,12 +12,14 @@ generated:
 ---
 
 ## Context
+
 ADR-0001 は OpenCode V2 を公式 Agent Runtime、code-server を IDE と位置づけた。
 しかしコアの価値（ポリシー承認・ツール許可・記憶・イベント正規化）はランタイム非依存であり、
 DSH・Zed・将来のエージェントへ入れ替えるたびに jarvis を改修するのは持続可能でない。
 実際、jarvis の Rust サイドカーはほぼ汎用で、結合は主に systemd・設定・イベント正規化にある。
 
 ## Decision
+
 JARVIS を「ランタイム非依存のポリシー・記憶・イベント基盤」と定義し、以下を契約とする。
 
 1. **MCP（Streamable HTTP `/mcp`）**: エージェント→ツールの唯一の入口。
@@ -27,16 +29,19 @@ JARVIS を「ランタイム非依存のポリシー・記憶・イベント基�
 4. **gRPC/HTTP**: jarvis 内部（policy / context）の呼び出し契約。
 
 ### 交換可能
+
 - エージェントランタイム: OpenCode（初期実装） / DSH（第二実装） / generic CLI
 - IDE・クライアント: Zed（ACP） / DSH Web / code-server（任意） / Muse（MCPクライアント）
 - LLMプロバイダ（各ランタイム側で設定）
 
 ### 固定（コア）
+
 - 承認・許可リスト・サンドボックス・監査（jarvis-policy / jarvis-mcp-gw）
 - 記憶（jarvis-context: PostgreSQL + Qdrant）
 - イベント正規化（jarvis-event）
 
 ## Consequences
+
 - OpenCode / code-server は `profiles/` 配下の交換可能な実装へ降格する。
 - DSH は `acp` プロファイル（ACPサーバ）と MCPクライアントで接続できる。
 - `jarvis-event/src/opencode.rs` は固有アダプタとして分離し、汎用イベントへ写像する。
@@ -48,6 +53,7 @@ JARVIS を「ランタイム非依存のポリシー・記憶・イベント基�
 - ポリシー迂回を避けるため、ランタイムのネイティブツール利用は明示的に制限する。
 
 ## Migration (incremental)
+
 1. 契約の文書化（本ADR）
 2. DSH統合: ACP起動・MCPクライアント接続・イベントアダプタ
 3. code-serverのオプション化、Zed(ACP)対応
@@ -81,4 +87,4 @@ Decision / Consequences および frontmatter の `status` は変更しない。
 - 将来判断条件: 保存時暗号化・フィールド単位マスキング・
   保持期限を導入する場合に再評価する。
 
-根拠コード: [`builder.rs`](../rust/jarvis-context/src/builder.rs)
+根拠コード: [`builder.rs`](../rust/jarvis-context/src/builder/mod.rs)
