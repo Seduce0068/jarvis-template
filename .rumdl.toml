@@ -1,0 +1,8 @@
+# Public template (Tier 0) intentionally omits private upstream artifacts:
+# todo.md, evidence/, docs/integration/remaining-tasks.md, dsh.md,
+# infra/scripts/, ci/scripts/test-legacy-guards.sh, and architecture reports.
+# Markdown copied from the private upstream keeps links to those files, which
+# cannot resolve in this sanitized mirror, so MD057 is disabled here.
+# Keep the default lint-gates baseline (no config => --disable MD013,MD024).
+[global]
+disable = ["MD013", "MD024", "MD057"]
