@@ -36,7 +36,7 @@ jobs:
     # オフライン時は未検証警告のみ。タグを付け替える場合は上の記録 SHA も
     # 同じコミットで更新すること。
     # 2026-12-19: Wave 23A SHA ピン留め方針に従い、現行 v1 解決先コミット SHA へ固定。
-    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@342fbcb4e1ccb2d0990f3839968b7f51af151362 # v1
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@ebbd5615178288be31bd05eeee7e087804ca999e # v1
     with:
       warn_rs_bytes: 45000
       max_rs_bytes: 49999
@@ -150,6 +150,6 @@ jobs:
 
   lint-gates:
     if: github.event_name == 'pull_request'
-    uses: Seduce0068/workflows/.github/workflows/lint-gates.yml@342fbcb4e1ccb2d0990f3839968b7f51af151362 # v1
+    uses: Seduce0068/workflows/.github/workflows/lint-gates.yml@ebbd5615178288be31bd05eeee7e087804ca999e # v1
     with:
       mode: diff
