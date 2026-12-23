@@ -74,7 +74,7 @@ deploy: ## 無効化（ADR-0004: OCI/リモートデプロイは使用しない�
 deploy-dry: ## (レガシー参照) リモートデプロイ内容の dry-run 確認
 	@rust-script rust/scripts/deploy.rs --rust-dir rust $(HOST) deploy --dry-run
 
-ci-local: ## 主要ゲートのローカル代替（CI の aarch64 クロス/Docker 依存ゲートは除外）
+ci-local: ## 主要ゲートのローカル代替（CI の aarch64 クロス/Docker 依存・非同梱ゲートは skip ログ付きで除外）
 	@cd rust && cargo fmt --all -- --check
 	@cd rust && cargo check --all-targets --locked
 	@cd rust && cargo test --all-targets --locked
@@ -90,7 +90,7 @@ ci-local: ## 主要ゲートのローカル代替（CI の aarch64 クロス/Doc
 	@bash ci/scripts/test-workflow-pins.sh
 	@bash ci/scripts/check-toml.sh
 	@bash ci/scripts/check-dependency-audit.sh
-	@bash ci/scripts/check-evidence.sh
+	@if [ -d evidence ]; then bash ci/scripts/check-evidence.sh; else echo "skip ci/scripts/check-evidence.sh (evidence/ not bundled in this template)"; fi
 	@$(MAKE) check-evidence-counts
 	@if [ -f ci/scripts/test-legacy-guards.sh ]; then bash ci/scripts/test-legacy-guards.sh; else echo "skip ci/scripts/test-legacy-guards.sh (not bundled in this template)"; fi
 	@bash ci/scripts/test-review-run.sh
@@ -124,15 +124,19 @@ check-evidence: ## テスト仕様とエビデンスのハッシュ一致を検�
 # 各証跡 JSON の results と実 cargo suite の導出件数を照合（MATCH/MISMATCH のみ出力）。
 # backup は generate-evidence ターゲットが無いため --check 件数照合の対象外。
 # 証跡ファイル名は evidence/index.md の [run-<name>]: 定義から解決する（双重管理を避ける）。
+# evidence/index.md が無いテンプレートでは何もせず skip する。
 check-evidence-counts: ## 証跡 JSON の results と実 suite の導出件数を照合
-	@if [ ! -f evidence/index.md ]; then echo "skip: evidence/index.md not bundled in this template"; exit 0; fi
-	@for name in policy mcp context event ui; do \
-	  file=$$(sed -n "s/^\[run-$$name\]: //p" evidence/index.md); \
-	  if [ -z "$$file" ] || [ ! -f "evidence/$$file" ]; then \
-	    echo "FAIL: EVIDENCE_REF_MISSING $$name" >&2; exit 1; \
-	  fi; \
-	  bash ci/scripts/generate-evidence.sh "$$name" --check "evidence/$$file" || exit 1; \
-	done
+	@if [ ! -f evidence/index.md ]; then \
+	  echo "skip: evidence/index.md not bundled in this template"; \
+	else \
+	  for name in policy mcp context event ui; do \
+	    file=$$(sed -n "s/^\[run-$$name\]: //p" evidence/index.md); \
+	    if [ -z "$$file" ] || [ ! -f "evidence/$$file" ]; then \
+	      echo "FAIL: EVIDENCE_REF_MISSING $$name" >&2; exit 1; \
+	    fi; \
+	    bash ci/scripts/generate-evidence.sh "$$name" --check "evidence/$$file" || exit 1; \
+	  done; \
+	fi
 
 check-shell: ## 全 tracked *.sh の静的解析（bash -n / shellcheck）
 	@bash ci/scripts/check-shell.sh

@@ -144,7 +144,7 @@ sudo journalctl -u jarvis-policy -u jarvis-mcp-gw \
 | Run cross-review | `bash ci/scripts/review-run.sh "/cross-review"` |
 | Build/run approval UI | `make ui-build` / `make ui-run`（詳細は [ui/README.md](ui/README.md)） |
 | Verify UI gates | `make ui-test` |
-| Local CI gates (CI 停止時の代替) | `make ci-local` |
+| Local CI gates (CI 停止時の代替) | `make ci-local`（非同梱ゲートは skip ログ表示） |
 | Secret scan (値を出力しない) | `make secret-scan` |
 | Workflow pin check | `make check-workflow-pins` |
 | Legacy guard regression | `make safety-test`（`ci-local` にも含まれる） |
