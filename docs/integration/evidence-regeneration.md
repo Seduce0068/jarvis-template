@@ -599,7 +599,7 @@ CI / Makefile に既知脆弱性の検出ゲートが無く、`Cargo.lock` に�
   されず未対応 advisory として検出される（fail-open にはならないが、
   意図した抑制が効かない点に注意）。
 - この契約（`--ignore` の明示渡しとプレースホルダ不在）は
-  [test-legacy-guards.sh](../../ci/scripts/test-legacy-guards.sh) の静的ガード
+  test-legacy-guards.sh（`../../ci/scripts/test-legacy-guards.sh`、公開テンプレート未同梱） の静的ガード
   で回帰される（`make safety-test` / `make ci-local` 経由）。
 
 ### cargo-audit の導入（I94-A）
@@ -664,6 +664,6 @@ DEPENDENCY_AUDIT_FETCH=1 make check-dependency-audit
 ## 関連
 
 - [specs/index.md](../../specs/index.md): テスト仕様の索引
-- [evidence/index.md](../../evidence/index.md): 実行エビデンスの索引
+- evidence/index.md（`../../evidence/index.md`、公開テンプレート未同梱）: 実行エビデンスの索引
 - [check-evidence.sh](../../ci/scripts/check-evidence.sh): 検証ゲート本体
 - [local-operations-runbook.md](local-operations-runbook.md): ローカル運用全般

@@ -179,7 +179,7 @@ bash infra/scripts/check-deploy-drift.sh              # RESULT: OK を確認
 
 ## 全体タスク一覧
 
-MCP 以外を含むプロジェクト全体の残タスク・判断待ち事項は [remaining-tasks.md](remaining-tasks.md) を参照。
+MCP 以外を含むプロジェクト全体の残タスク・判断待ち事項は `remaining-tasks.md` を参照。
 
 ## 現状（2026-11-18・repo 側 allowlist）
 
@@ -203,7 +203,7 @@ MCP 以外を含むプロジェクト全体の残タスク・判断待ち事項�
 - **実機の `/mcp` `tools/list` が正**。repo allowlist は管理上の定義であり、
   実機の状態を上書きする根拠にはしない。
 - repo と実機の差分は
-  [check-deploy-drift.sh](../../infra/scripts/check-deploy-drift.sh) で検出する。
+  check-deploy-drift.sh（`../../infra/scripts/check-deploy-drift.sh`、公開テンプレート未同梱） で検出する。
   allowlist ファイルの `cmp` と、稼働サービスへの `tools/list`
   （読み取り系4ツールの部分集合）／`tools/call` 実測を実施。
 - 2026-11-15 の「4ツールのみ」「6ツール」は実測時点の記録であり、
