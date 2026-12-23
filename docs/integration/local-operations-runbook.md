@@ -288,7 +288,7 @@ PostgreSQL の DB、Qdrant のコレクション、`/etc/jarvis` の設定を上
 従来の `verify-backup` ターゲットはヘルプ文で「読み取り専用」としながら、
 `infra/scripts/verify-backup.sh` を `/opt/jarvis/scripts/` へ `install`
 してから実行していた（スクリプト同期 = 書き込み）。スクリプト本体
-[verify-backup.sh](../../infra/scripts/verify-backup.sh) はバックアップ
+verify-backup.sh（`../../infra/scripts/verify-backup.sh`、公開テンプレート未同梱） はバックアップ
 データを変更しない読み取り専用実装だったため、書き込みは Makefile 側の
 同期処理に起因していた。
 
@@ -348,5 +348,5 @@ clippy ゲートは次の3経路に限定して表記する。
 - [ADR-0004: ローカル運用（OCI 非使用）](../../adr/0004-local-only-no-oci.md)
 - [backup-restore-runbook.md](backup-restore-runbook.md): 復旧手順の正本
 - [backup-redesign-notes.md](backup-redesign-notes.md): バックアップ設計と安全ゲート
-- [remaining-tasks.md](remaining-tasks.md): 残タスク・判断待ち事項
+- `remaining-tasks.md`: 残タスク・判断待ち事項
 - [AGENTS.md](../../AGENTS.md): プロジェクト固有の開発・運用ルール

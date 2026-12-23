@@ -23,7 +23,7 @@ status: draft
 | 項目 | 内容 |
 | --- | --- |
 | test item | `jarvis-mcp-gw` の `execute_tool` と HTTP/MCP 入口 |
-| 根拠 | [todo.md](../todo.md) P1-9, P0-2, P0-5 |
+| 根拠 | todo.md（`../todo.md`、公開テンプレート未同梱） P1-9, P0-2, P0-5 |
 | 判定基準 | 実装の観測可能挙動と既存 Rust テストの期待値 |
 | 対象外 | native handler 詳細、Cedar/Casbin のポリシ内容 |
 | プロファイル | `web-api-l2-moderate` を参照した tailored |
