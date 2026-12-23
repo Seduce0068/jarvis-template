@@ -96,13 +96,7 @@ impl McpGateway {
     }
 
     pub async fn serve_grpc(&self, addr: std::net::SocketAddr) -> Result<()> {
-        grpc::serve(
-            self.clone(),
-            addr,
-            self.config.client_token.clone(),
-            self.config.admin_token.clone(),
-        )
-        .await
+        grpc::serve(self.clone(), addr).await
     }
 
     pub async fn serve_http(&self, addr: std::net::SocketAddr) -> Result<()> {
