@@ -537,13 +537,15 @@ fn fixed_size_digest_eq_rejects_content_and_length_mismatches() {
     assert!(!fixed_size_digest_eq(longer.as_str(), long.as_str()));
 }
 
-/// When an admin token is configured, `/v1/execute` requires it in
-/// `x-jarvis-admin-token`. Missing/wrong values are rejected before any
-/// tool work, and neither the approval-token nor the gRPC-token header
-/// satisfies the gate.
+/// When a client token is configured, `/v1/execute` requires it in
+/// `x-jarvis-client-token`. Missing/wrong values are rejected before any
+/// tool work, the administrative secret is not a substitute, and neither the
+/// approval-token nor the gRPC-token header satisfies the gate.
 #[tokio::test]
-async fn admin_token_gate_requires_header_when_configured() {
-    let gateway = test_gateway_with_admin_token("auth-required", Some("secret-admin")).await;
+async fn client_token_gate_requires_header_when_configured() {
+    let gateway =
+        test_gateway_with_tokens("auth-required", Some("secret-client"), Some("secret-admin"))
+            .await;
     let (client_side, server_side) = tokio::io::duplex(8192);
     tokio::spawn(testing::run_mock_mcp_server(
         server_side,
@@ -573,7 +575,7 @@ async fn admin_token_gate_requires_header_when_configured() {
 
     let wrong = client
         .post(format!("{base}/v1/execute"))
-        .header(LEGACY_ADMIN_TOKEN_HEADER, "wrong-token")
+        .header(CLIENT_TOKEN_HEADER, "wrong-token")
         .json(&payload)
         .send()
         .await
@@ -600,10 +602,20 @@ async fn admin_token_gate_requires_header_when_configured() {
         .expect("grpc-token request runs");
     assert_eq!(grpc_header.status(), reqwest::StatusCode::UNAUTHORIZED);
 
+    // The administrative credential is not a data-plane credential.
+    let admin_header = client
+        .post(format!("{base}/v1/execute"))
+        .header(CLIENT_TOKEN_HEADER, "secret-admin")
+        .json(&payload)
+        .send()
+        .await
+        .expect("admin-credential request runs");
+    assert_eq!(admin_header.status(), reqwest::StatusCode::UNAUTHORIZED);
+
     // The correct header passes the gate and reaches the handler.
     let authorized = client
         .post(format!("{base}/v1/execute"))
-        .header(LEGACY_ADMIN_TOKEN_HEADER, "secret-admin")
+        .header(CLIENT_TOKEN_HEADER, "secret-client")
         .json(&payload)
         .send()
         .await
@@ -615,8 +627,8 @@ async fn admin_token_gate_requires_header_when_configured() {
 /// blank configured value. `load()` rejects blank config at startup; this
 /// exercises the request-time backstop on programmatic configs.
 #[tokio::test]
-async fn admin_token_gate_rejects_blank_header_and_blank_config() {
-    let gateway = test_gateway_with_admin_token("auth-blank-header", Some("secret-admin")).await;
+async fn client_token_gate_rejects_blank_header_and_blank_config() {
+    let gateway = test_gateway_with_tokens("auth-blank-header", Some("secret-client"), None).await;
     let base = start_server(gateway).await;
     let client = reqwest::Client::new();
     let payload = json!({
@@ -628,7 +640,7 @@ async fn admin_token_gate_rejects_blank_header_and_blank_config() {
     for header in ["", " ", "   "] {
         let response = client
             .post(format!("{base}/v1/execute"))
-            .header(LEGACY_ADMIN_TOKEN_HEADER, header)
+            .header(CLIENT_TOKEN_HEADER, header)
             .json(&payload)
             .send()
             .await
@@ -637,11 +649,11 @@ async fn admin_token_gate_rejects_blank_header_and_blank_config() {
     }
 
     // A programmatic config with a blank expected value is locked out too.
-    let blank_config = test_gateway_with_admin_token("auth-blank-config", Some("   ")).await;
+    let blank_config = test_gateway_with_tokens("auth-blank-config", Some("   "), None).await;
     let base = start_server(blank_config).await;
     let response = client
         .post(format!("{base}/v1/execute"))
-        .header(LEGACY_ADMIN_TOKEN_HEADER, "   ")
+        .header(CLIENT_TOKEN_HEADER, "   ")
         .json(&payload)
         .send()
         .await
@@ -649,11 +661,11 @@ async fn admin_token_gate_rejects_blank_header_and_blank_config() {
     assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
 }
 
-/// With no admin token configured the HTTP data plane keeps its legacy
+/// With no token configured the HTTP data plane keeps its legacy
 /// unauthenticated behavior, so existing loopback clients stay compatible.
 #[tokio::test]
-async fn admin_token_gate_is_optional_when_unset() {
-    let gateway = test_gateway_with_admin_token("auth-unset", None).await;
+async fn data_plane_gate_is_optional_when_no_token_is_configured() {
+    let gateway = test_gateway("auth-unset").await;
     let (client_side, server_side) = tokio::io::duplex(8192);
     tokio::spawn(testing::run_mock_mcp_server(
         server_side,
@@ -683,7 +695,8 @@ async fn admin_token_gate_is_optional_when_unset() {
 /// configured, preserving the approval-token middleware's narrow scope.
 #[tokio::test]
 async fn admin_token_gate_exempts_health_and_metrics() {
-    let gateway = test_gateway_with_admin_token("auth-exempt", Some("secret-admin")).await;
+    let gateway =
+        test_gateway_with_tokens("auth-exempt", Some("secret-client"), Some("secret-admin")).await;
     let base = start_server(gateway).await;
     let client = reqwest::Client::new();
 
@@ -736,36 +749,16 @@ async fn client_token_gate_separates_the_admin_credential() {
         reqwest::StatusCode::UNAUTHORIZED
     );
 
-    // The migration header carries the same data-plane value, so the
-    // administrative secret is rejected there too.
-    let admin_on_legacy_header = client
+    // The client token is accepted on the canonical header and reaches the
+    // handler.
+    let authorized = client
         .post(format!("{base}/v1/execute"))
-        .header(LEGACY_ADMIN_TOKEN_HEADER, "secret-admin")
+        .header(CLIENT_TOKEN_HEADER, "secret-client")
         .json(&payload)
         .send()
         .await
-        .expect("legacy admin-credential request runs");
-    assert_eq!(
-        admin_on_legacy_header.status(),
-        reqwest::StatusCode::UNAUTHORIZED
-    );
-
-    // The client token is accepted on both the canonical and the legacy
-    // header (migration window) and reaches the handler.
-    for header in [CLIENT_TOKEN_HEADER, LEGACY_ADMIN_TOKEN_HEADER] {
-        let authorized = client
-            .post(format!("{base}/v1/execute"))
-            .header(header, "secret-client")
-            .json(&payload)
-            .send()
-            .await
-            .expect("authorized request runs");
-        assert_eq!(
-            authorized.status(),
-            reqwest::StatusCode::OK,
-            "{header} must accept the client token"
-        );
-    }
+        .expect("authorized request runs");
+    assert_eq!(authorized.status(), reqwest::StatusCode::OK);
 
     // `/mcp` is inside the same gate: the client token opens it and the
     // administrative token does not.
@@ -791,22 +784,12 @@ async fn client_token_gate_separates_the_admin_credential() {
     assert_ne!(mcp_client_ok.status(), reqwest::StatusCode::UNAUTHORIZED);
 }
 
-/// Issue #5: a legacy deployment that only set `admin_token` keeps working
-/// through the one-way fallback; a wrong value is still rejected.
+/// An admin-only deployment is locked, not fell back: the administrative
+/// secret is not a data-plane credential, so `/v1/execute` answers 401 to
+/// every caller until a client token is configured.
 #[tokio::test]
-async fn client_token_gate_falls_back_to_admin_token_when_client_is_unset() {
-    let gateway = test_gateway_with_tokens("auth-fallback", None, Some("secret-admin")).await;
-    let (client_side, server_side) = tokio::io::duplex(8192);
-    tokio::spawn(testing::run_mock_mcp_server(
-        server_side,
-        "filesystem.read",
-        false,
-    ));
-    gateway
-        .register_transport("mock", client_side)
-        .await
-        .expect("mock server registers");
-
+async fn admin_token_does_not_open_the_data_plane_when_client_is_unset() {
+    let gateway = test_gateway_with_admin_token("auth-admin-only", Some("secret-admin")).await;
     let base = start_server(gateway).await;
     let client = reqwest::Client::new();
     let payload = json!({
@@ -815,29 +798,32 @@ async fn client_token_gate_falls_back_to_admin_token_when_client_is_unset() {
         "principal": "opencode",
     });
 
-    for header in [CLIENT_TOKEN_HEADER, LEGACY_ADMIN_TOKEN_HEADER] {
-        let authorized = client
-            .post(format!("{base}/v1/execute"))
-            .header(header, "secret-admin")
-            .json(&payload)
-            .send()
-            .await
-            .expect("fallback request runs");
-        assert_eq!(authorized.status(), reqwest::StatusCode::OK, "{header}");
-
-        let wrong = client
-            .post(format!("{base}/v1/execute"))
-            .header(header, "not-the-token")
-            .json(&payload)
-            .send()
-            .await
-            .expect("wrong-token request runs");
+    for (label, token) in [
+        ("missing", None),
+        ("admin", Some("secret-admin")),
+        ("wrong", Some("not-the-token")),
+    ] {
+        let mut request = client.post(format!("{base}/v1/execute")).json(&payload);
+        if let Some(token) = token {
+            request = request.header(CLIENT_TOKEN_HEADER, token);
+        }
+        let response = request.send().await.expect("data-plane request runs");
         assert_eq!(
-            wrong.status(),
+            response.status(),
             reqwest::StatusCode::UNAUTHORIZED,
-            "{header}"
+            "{label}"
         );
     }
+
+    // The pre-split header is not a credential either.
+    let legacy = client
+        .post(format!("{base}/v1/execute"))
+        .header("x-jarvis-admin-token", "secret-admin")
+        .json(&payload)
+        .send()
+        .await
+        .expect("legacy-header request runs");
+    assert_eq!(legacy.status(), reqwest::StatusCode::UNAUTHORIZED);
 }
 
 /// I99-C: the healthy wire body is the shared `jarvis-core` literal and a
@@ -1033,8 +1019,8 @@ async fn configured_upstream_not_registered_is_degraded_despite_other_server() {
 /// The nested `/mcp` streamable-HTTP service is inside the gated scope:
 /// it is rejected without the token and reachable with it.
 #[tokio::test]
-async fn admin_token_gate_protects_mcp_endpoint() {
-    let gateway = test_gateway_with_admin_token("auth-mcp", Some("secret-admin")).await;
+async fn client_token_gate_protects_mcp_endpoint() {
+    let gateway = test_gateway_with_tokens("auth-mcp", Some("secret-client"), None).await;
     let base = start_server(gateway).await;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
@@ -1051,7 +1037,7 @@ async fn admin_token_gate_protects_mcp_endpoint() {
 
     let authorized = client
         .post(format!("{base}/mcp"))
-        .header(LEGACY_ADMIN_TOKEN_HEADER, "secret-admin")
+        .header(CLIENT_TOKEN_HEADER, "secret-client")
         .json(&json!({}))
         .send()
         .await
