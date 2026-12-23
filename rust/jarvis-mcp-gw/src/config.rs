@@ -77,21 +77,21 @@ pub struct McpGatewayConfig {
     /// Administrative token. Only the management RPC (`RegisterMcpServer`)
     /// accepts it, and that RPC stays fail-closed while it is unset.
     ///
-    /// It is never a data-plane credential: HTTP `/v1/execute` and `/mcp`,
-    /// and gRPC `ExecuteTool`, authenticate with
-    /// [`McpGatewayConfig::client_token`]. Setting only this token therefore
-    /// locks the data plane ([`McpGatewayConfig::data_plane_is_locked`])
-    /// rather than falling back to the administrative secret.
+    /// It is deliberately not the data-plane credential: HTTP `/v1/execute`
+    /// and `/mcp`, and gRPC `ExecuteTool`, use
+    /// [`McpGatewayConfig::client_token`] instead. A legacy deployment that
+    /// sets only this value still reaches the data plane (with a startup
+    /// WARN) but can never be authorized on the management RPC by a client
+    /// that was only given a client credential.
     #[serde(default)]
     pub admin_token: Option<String>,
     /// Data-plane token. Required by HTTP `/v1/execute`, `/mcp` and gRPC
     /// `ExecuteTool` when set, and never accepted by `RegisterMcpServer`.
     ///
-    /// Unset keeps the historical unauthenticated data plane only while
-    /// [`Self::admin_token`] is also unset. Once an administrative token is
-    /// configured, a missing client token closes the data plane instead of
-    /// reusing the admin secret. A client token never authorizes a management
-    /// RPC.
+    /// Unset keeps the historical unauthenticated data plane, except that a
+    /// configured [`Self::admin_token`] is used as a fallback credential for
+    /// backwards compatibility. The fallback direction is one-way: a client
+    /// token never authorizes a management RPC.
     #[serde(default)]
     pub client_token: Option<String>,
     /// Whether the runtime `RegisterMcpServer` RPC may register a new
@@ -177,29 +177,20 @@ impl McpGatewayConfig {
         // closed at startup so the gateway never comes up with an effectively
         // unauthenticated admin gate.
         config.validate_security_settings()?;
+        config.warn_if_data_plane_falls_back_to_admin_token();
         config.warn_if_legacy_sandbox_settings_are_ignored();
         config.log_egress_allowlist();
         Ok(config)
     }
 
-    /// Effective data-plane credential: [`Self::client_token`] only.
+    /// Effective data-plane credential: [`Self::client_token`] when set, else
+    /// the legacy [`Self::admin_token`] fallback.
     ///
-    /// The administrative token is deliberately excluded: it authorizes
-    /// `RegisterMcpServer` and must never be replayed as a data-plane
-    /// credential.
+    /// The fallback exists so deployments that only ever configured an admin
+    /// token keep working; it is never used in the other direction, so a
+    /// client credential cannot authorize `RegisterMcpServer`.
     pub fn data_plane_token(&self) -> Option<&str> {
-        self.client_token.as_deref()
-    }
-
-    /// Whether the data plane must reject every request.
-    ///
-    /// True when an administrative token is configured without a client
-    /// token: neither reusing the admin secret nor staying unauthenticated is
-    /// acceptable for `/v1/execute`, `/mcp` or gRPC `ExecuteTool`. With
-    /// neither token set the historical unauthenticated loopback behavior is
-    /// preserved.
-    pub fn data_plane_is_locked(&self) -> bool {
-        self.client_token.is_none() && self.admin_token.is_some()
+        self.client_token.as_deref().or(self.admin_token.as_deref())
     }
 
     /// Fail-closed startup validation of the optional admin token (R4-FIX a).
@@ -285,6 +276,20 @@ impl McpGatewayConfig {
             );
         }
         self.validate_allowed_mcp_binaries()
+    }
+
+    /// Emit the legacy-fallback notice once at startup.
+    ///
+    /// Kept out of [`Self::data_plane_token`] so a per-request caller (the HTTP
+    /// middleware) does not log on every request.
+    fn warn_if_data_plane_falls_back_to_admin_token(&self) {
+        if self.client_token.is_none() && self.admin_token.is_some() {
+            tracing::warn!(
+                "JARVIS_MCP_GW_CLIENT_TOKEN is unset; the data plane falls back to \
+                 JARVIS_MCP_GW_ADMIN_TOKEN. Set a distinct client token so a \
+                 data-plane caller never holds an administrative credential."
+            );
+        }
     }
 
     /// Emit the effective egress allowlist at startup so an operator can see
@@ -581,8 +586,7 @@ mcp_principal = "opencode"
 
     /// Issue #5: pre-split configs have no client token, runtime registration
     /// flag or binary allowlist. They must load with the fail-closed defaults
-    /// (no data-plane credential, runtime RPC disabled). An admin-only config
-    /// locks the data plane instead of reusing the admin secret.
+    /// (data plane keeps the admin-token fallback, runtime RPC disabled).
     #[test]
     fn legacy_config_without_split_token_settings_uses_fail_closed_defaults() {
         let config: McpGatewayConfig =
@@ -590,25 +594,20 @@ mcp_principal = "opencode"
         assert_eq!(config.client_token, None);
         assert!(!config.allow_runtime_registration);
         assert!(config.allowed_mcp_binaries.is_empty());
-        // An admin-only config has no data-plane credential and is locked.
+        // No client token yet: the legacy admin token keeps the data plane
+        // usable. A client token, once set, wins.
         let legacy = McpGatewayConfig {
             admin_token: Some("legacy-admin".into()),
             ..Default::default()
         };
-        assert_eq!(legacy.data_plane_token(), None);
-        assert!(legacy.data_plane_is_locked());
+        assert_eq!(legacy.data_plane_token(), Some("legacy-admin"));
         let split = McpGatewayConfig {
             client_token: Some("client-secret".into()),
             admin_token: Some("legacy-admin".into()),
             ..Default::default()
         };
         assert_eq!(split.data_plane_token(), Some("client-secret"));
-        assert!(!split.data_plane_is_locked());
         assert_eq!(split.admin_token.as_deref(), Some("legacy-admin"));
-        // Neither token configured keeps the documented legacy behavior.
-        let open = McpGatewayConfig::default();
-        assert_eq!(open.data_plane_token(), None);
-        assert!(!open.data_plane_is_locked());
     }
 
     #[test]

@@ -26,12 +26,6 @@ set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 gate="$repo/ci/scripts/lint-md.sh"
 
-# Gate configuration must come only from the per-case overrides below. A
-# caller such as `MD_LINT_BASE=origin/main make ci-local` exports these into
-# every recipe, and inheriting them would silently change the default-case
-# expectations (13 cases failed before this was made explicit).
-unset MD_LINT_BASE MD_LINT_MODE MARKDOWNLINT_VERSION
-
 if [ ! -f "$gate" ]; then
   printf 'FAIL: GATE_MISSING\n'
   exit 1

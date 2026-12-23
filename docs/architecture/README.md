@@ -16,7 +16,7 @@ generated:
 This directory contains architecture decision records and resource calculations for the JARVIS Personal AI system.
 
 > **2026-11-15 注記（ADR-0004）:** OCI は現行の実行基盤ではありません（ローカル Kubuntu + systemd）。
-> 本ディレクトリの一部資料（特に `report.md` / `dist/` 系のリソース試算）は OCI Always Free 前提の参照資料です。現行のインフラ方針・運用状況・残タスクは [ADR-0004: Local-only (no OCI)](../../adr/0004-local-only-no-oci.md) と docs/integration/remaining-tasks.md（`../integration/remaining-tasks.md`、公開テンプレート未同梱） を参照してください。
+> 本ディレクトリの一部資料（特に `report.md` / `dist/` 系のリソース試算）は OCI Always Free 前提の参照資料です。現行のインフラ方針・運用状況・残タスクは [ADR-0004: Local-only (no OCI)](../../adr/0004-local-only-no-oci.md) と [docs/integration/remaining-tasks.md](../integration/remaining-tasks.md) を参照してください。
 
 ## Structure
 
@@ -105,7 +105,7 @@ interpretation, and mitigations.
 
 ## References
 
-- Markdown + MPE + Rust Architecture Report（`mpe-rust-latex-architecture-report.md`、公開テンプレート未同梱）
+- [Markdown + MPE + Rust Architecture Report](mpe-rust-latex-architecture-report.md)
 - [ADR-0001: Unified Architecture](../../adr/0001-unified-architecture.md)
 - [MPE Code Chunk Docs](https://github.com/shd101wyy/markdown-preview-enhanced/blob/master/docs/code-chunk.md)
 - [rust-script](https://github.com/fornwall/rust-script)

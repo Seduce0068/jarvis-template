@@ -6,7 +6,7 @@
 
 This directory (`docs/architecture/`) follows the **Markdown + MPE + Rust +
 LaTeX** workflow defined in
-`mpe-rust-latex-architecture-report.md`.
+[mpe-rust-latex-architecture-report.md](mpe-rust-latex-architecture-report.md).
 
 ---
 
