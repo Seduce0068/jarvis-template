@@ -192,7 +192,8 @@ def main() -> int:
         try:
             # Open under the derived root, never under the caller's CWD.
             full_path = os.path.join(root, path)
-            text = open(full_path, encoding="utf-8", errors="replace").read()
+            with open(full_path, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
         except OSError as exc:
             # An unreadable tracked file must not silently drop out of the
             # scan: record it so the gate fails closed. Report only the path

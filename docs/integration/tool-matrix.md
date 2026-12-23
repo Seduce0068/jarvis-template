@@ -11,6 +11,8 @@ generated:
   at: "2026-11-17T23:33:40+09:00"
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 `infra/config/mcp_allowlist.toml`・`policy/casbin_policy.csv`・`jarvis-mcp-gw`実装の突き合わせ。
 **デプロイ後に実際に動作するのは「ネイティブ実装済み」かつ「policy/allowlistで許可」かつ「systemd hardening 下で実行可能」なものだけ**。
 
@@ -23,7 +25,7 @@ generated:
 > 実機への有効化は次回デプロイ適用時。
 
 | ツール | allowlist | 承認 | ネイティブ実装 | デプロイ後の挙動 |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `filesystem.read` | あり | 不要 | **✓** | 動作（workspace配下に限定・`ProtectHome=read-only` で systemd 配下も可） |
 | `filesystem.list` | あり | 不要 | **✓** | 動作（同上） |
 | `git.status` | あり | 不要 | **✓** | 動作（同上） |
@@ -87,7 +89,7 @@ generated:
 稼働中サービス（systemd 配下）に対する実測で、当時は **`tools/list` に出る全ツールが実行不能** であることが判明した。
 
 | 確認項目 | 結果 |
-|---|---|
+| --- | --- |
 | `tools/list` | 6ツール（filesystem.list/read, git.diff/status, homeassistant.get_state, web.search） |
 | filesystem.list/read, git.status/diff の `tools/call` | `canonicalize base <home>: Permission denied (os error 13)` |
 | web.search, homeassistant.get_state の `tools/call` | firejail フォールバックが `create_empty_dir_as_root: Permission denied` で失敗 |
@@ -108,9 +110,9 @@ generated:
 - `infra/systemd/jarvis-mcp-gw.service`
   - `ProtectHome=yes` → `ProtectHome=read-only`（`/home` を読み取り専用で参照可能に）
   - `JARVIS_MCP_GW_BASE_DIR` を明示（読み取り境界を unit 上で明確化）。
-     unit のフォールバック値は
-     `<home>/work/jarvis/jarvis`
-     （`infra/systemd/jarvis-mcp-gw.service` の `Environment=` 行、実機は上書き値を優先）。
+    unit のフォールバック値は
+    `<home>/work/jarvis/jarvis`
+    （`infra/systemd/jarvis-mcp-gw.service` の `Environment=` 行、実機は上書き値を優先）。
   - デプロイ実態に合わせて `User`/`Group` を `testuser` に同期
 - `infra/config/mcp_allowlist.toml`
   - ネイティブ未実装の `web.search` / `homeassistant.get_state` / `android.get_device_info`
@@ -140,7 +142,7 @@ bash infra/scripts/check-deploy-drift.sh              # RESULT: OK を確認
 `sudo bash infra/scripts/deploy-mcp-gw-safe.sh --apply` を実行。事後E2Eまで含めて合格。
 
 | 確認項目 | 結果 |
-|---|---|
+| --- | --- |
 | `deploy-mcp-gw-safe.sh --apply` | `DONE: APPLIED（事後確認 OK）` / `DEPLOY_EXIT=0` |
 | `check-deploy-drift.sh`（独立再実行） | binary/allowlist/policy/unit **全て OK**、`RESULT: OK`（exit 0） |
 | 稼働 unit | `User=testuser`, `ProtectHome=read-only`, `JARVIS_MCP_GW_BASE_DIR=<home>` |

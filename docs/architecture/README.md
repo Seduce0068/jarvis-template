@@ -11,6 +11,8 @@ generated:
   at: "2026-11-17T23:33:40+09:00"
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 This directory contains architecture decision records and resource calculations for the JARVIS Personal AI system.
 
 > **2026-11-15 注記（ADR-0004）:** OCI は現行の実行基盤ではありません（ローカル Kubuntu + systemd）。
@@ -18,7 +20,7 @@ This directory contains architecture decision records and resource calculations 
 
 ## Structure
 
-```
+```text
 docs/architecture/
 ├── AGENTS.md           # Agent instructions for this directory
 ├── report.md           # Main architecture report (Markdown + LaTeX + MPE imports)
@@ -35,6 +37,7 @@ docs/architecture/
 ### Prerequisites
 
 1. **Rust toolchain** (for `rust-script`):
+
    ```bash
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    source ~/.cargo/env
@@ -44,6 +47,7 @@ docs/architecture/
 2. **VS Code / code-server** with **Markdown Preview Enhanced** extension
 
 3. **Optional**: `markdownlint` for linting
+
    ```bash
    npm install -g markdownlint-cli
    ```
@@ -60,6 +64,7 @@ docs/architecture/
 ### MPE Settings (workspace-only)
 
 This repo includes `.vscode/settings.json` enabling script execution **only for this workspace**:
+
 ```json
 {
   "markdown-preview-enhanced.enableScriptExecution": true,
@@ -74,7 +79,7 @@ This repo includes `.vscode/settings.json` enabling script execution **only for 
 `report.md` analyzes **OCI Always Free (A1 Flex: 2 OCPU, 12 GB)** resource utilization for all JARVIS services (ADR-0004 により OCI は現行の実行基盤ではありません):
 
 | Service | OCPUs | Memory (GB) | Disk (GB) |
-|---------|-------|-------------|-----------|
+| --------- | ------- | ------------- | ----------- |
 | jarvis-policy | 0.25 | 1.0 | 0.5 |
 | jarvis-mcp-gw | 0.25 | 1.0 | 0.5 |
 | jarvis-event | 0.15 | 0.5 | 0.3 |
