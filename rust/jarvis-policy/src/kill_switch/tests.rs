@@ -29,6 +29,65 @@ fn persists_activation_across_restarts() {
     std::fs::remove_dir_all(path.parent().unwrap()).expect("clean temp dir");
 }
 
+/// The rename that publishes a new state file is only durable once the parent
+/// directory is synced. The injected sync must run exactly once, after the
+/// renamed file is already visible, so a crash cannot fall back to the old
+/// (disarmed) state.
+#[test]
+fn state_write_syncs_parent_directory_after_rename() {
+    let path = temp_path("dir-sync-order");
+    let payload = br#"{"activated":true}"#;
+    let observed = std::cell::Cell::new(0usize);
+    write_state_file_atomically_with(&path, payload, |parent| {
+        observed.set(observed.get() + 1);
+        assert_eq!(parent, path.parent().expect("state path has a parent"));
+        assert_eq!(
+            std::fs::read(&path).expect("renamed state file is readable"),
+            payload.as_slice(),
+            "the directory sync must happen after the rename publishes the file"
+        );
+        Ok(())
+    })
+    .expect("write with a successful directory sync");
+    assert_eq!(
+        observed.get(),
+        1,
+        "the parent directory must be synced exactly once"
+    );
+    std::fs::remove_dir_all(path.parent().unwrap()).expect("clean temp dir");
+}
+
+/// A power loss cannot be reproduced in a test, so inject the fsync failure:
+/// the write must surface it instead of reporting a durable persist.
+#[test]
+fn state_write_reports_parent_directory_sync_failure() {
+    let path = temp_path("dir-sync-failure");
+    let error = write_state_file_atomically_with(&path, b"{}", |_parent| {
+        Err(std::io::Error::other("injected directory fsync failure"))
+    })
+    .expect_err("a failed directory sync must surface as an error");
+    assert_eq!(error.kind(), std::io::ErrorKind::Other);
+    assert_eq!(error.to_string(), "injected directory fsync failure");
+    // The rename already happened; only durability is unproven, so the caller
+    // must stay fail-closed rather than treat this as success.
+    assert!(path.exists());
+    std::fs::remove_dir_all(path.parent().unwrap()).expect("clean temp dir");
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_parent_dir_syncs_an_existing_directory_and_reports_a_missing_one() {
+    let dir = std::env::temp_dir().join(format!(
+        "jarvis-kill-switch-dir-sync-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    sync_parent_dir(&dir).expect("an existing directory can be synced");
+    std::fs::remove_dir_all(&dir).expect("clean temp dir");
+    let error = sync_parent_dir(&dir).expect_err("a removed directory cannot be synced");
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+}
+
 #[test]
 fn corrupt_state_file_fails_closed() {
     let path = temp_path("corrupt");

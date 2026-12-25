@@ -23,7 +23,7 @@ status: draft
 | 項目 | 内容 |
 | --- | --- |
 | test item | [approvals.rs](../ui/src/approvals.rs) と [policy_client.rs](../ui/src/policy_client/mod.rs) |
-| 根拠 | todo.md（`../todo.md`、公開テンプレート未同梱） P1-9, P0-8, P3-6, P3-8 |
+| 根拠 | [todo.md](../todo.md) P1-9, P0-8, P3-6, P3-8 |
 | 判定基準 | 実装の観測可能挙動と既存 Rust テストの期待値 |
 | 対象外 | GPUI 実ウィンドウの目視確認、実 policy サービスとの結合 |
 | プロファイル | `web-api-l2-moderate` を参照した tailored |
@@ -428,7 +428,7 @@ TC-U19 は [policy_client.rs](../ui/src/policy_client/mod.rs) の
 ### エビデンス再生成手順（親が実行）
 
 本仕様の変更で `spec_hash` が変わるため、対応する証跡は再生成対象となる。
-現行の証跡ファイル名は evidence/index.md（`../evidence/index.md`、公開テンプレート未同梱） の ui 行を
+現行の証跡ファイル名は [evidence/index.md](../evidence/index.md) の ui 行を
 参照する（仕様本文には spec_hash とファイル名を記載しない。記載するとその
 記述自体が spec_hash を変えてしまうため）。
 [再生成 Runbook](../docs/integration/evidence-regeneration.md) の 7 ステップに

@@ -1,0 +1,1 @@
+{"event":"tool_call","component":"JarvisMcpGateway","tool":"ShellExecute","mode":"execute","tool_schema":"ShellExecuteV1","schema_valid":true,"args":{"cmd":"redacted"},"preconditions":{"principal_allowed":true,"kill_switch_inactive":true}}

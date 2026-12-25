@@ -579,6 +579,35 @@ impl KillSwitch {
 }
 
 fn write_state_file_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_state_file_atomically_with(path, bytes, sync_parent_dir)
+}
+
+/// Make the directory entry created by the final `rename` durable.
+///
+/// `sync_all` on the state file only flushes its contents; the rename that
+/// publishes the new name is a directory operation. Without this sync a power
+/// loss right after an activation could resurrect the previous (disarmed)
+/// file, which `restore` treats as a normal start.
+#[cfg(unix)]
+fn sync_parent_dir(parent: &std::path::Path) -> std::io::Result<()> {
+    std::fs::File::open(parent)?.sync_all()
+}
+
+/// Non-Unix targets cannot fsync a directory handle; keep the previous
+/// behavior there instead of failing every persist.
+#[cfg(not(unix))]
+fn sync_parent_dir(_parent: &std::path::Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Atomic write with an injectable parent-directory sync so tests can observe
+/// the post-rename ordering and simulate a failed fsync (a power loss cannot
+/// be reproduced in a test).
+fn write_state_file_atomically_with(
+    path: &std::path::Path,
+    bytes: &[u8],
+    sync_parent: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     use std::io::Write;
 
     let parent = match path.parent() {
@@ -607,6 +636,10 @@ fn write_state_file_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io:
         let _ = std::fs::remove_file(&tmp_path);
         return Err(err);
     }
+    // The state file is in place but the rename is not durable until the
+    // parent directory is synced. Report a failed sync like any other write
+    // failure so the caller stays fail-closed instead of claiming success.
+    sync_parent(parent)?;
     Ok(())
 }
 

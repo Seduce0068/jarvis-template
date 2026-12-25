@@ -1,0 +1,37 @@
+decided:
+  approved:
+    normal: "承認しました"
+    kill_switch: "承認済み・実行は非常停止中"
+    halt_pinned_normal: false
+    halt_pinned_kill_switch: true
+  denied:
+    normal: "却下しました"
+    kill_switch: "却下しました"
+    halt_pinned_normal: false
+    halt_pinned_kill_switch: false
+  pending:
+    normal: "保留中"
+    kill_switch: "保留中"
+    halt_pinned_normal: false
+    halt_pinned_kill_switch: false
+  expired:
+    normal: "期限切れ"
+    kill_switch: "期限切れ"
+    halt_pinned_normal: false
+    halt_pinned_kill_switch: false
+already_decided_409:
+  approved:
+    normal: "既に決定済み: 承認しました"
+    kill_switch: "既に決定済み: 承認済み・実行は非常停止中"
+  denied:
+    normal: "既に決定済み: 却下しました"
+    kill_switch: "既に決定済み: 却下しました"
+  pending:
+    normal: "保留中"
+    kill_switch: "保留中"
+  expired:
+    normal: "期限切れ"
+    kill_switch: "期限切れ"
+kill_switch_blocked:
+  normal: "非常停止中：承認・却下は実行されません"
+  kill_switch: "非常停止中：承認・却下は実行されません"

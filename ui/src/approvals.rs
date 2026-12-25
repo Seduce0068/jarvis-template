@@ -752,4 +752,6 @@ fn is_expired(request: &ApprovalRequest, now: chrono::DateTime<chrono::Utc>) -> 
 }
 
 #[cfg(test)]
+mod snapshots;
+#[cfg(test)]
 mod tests;

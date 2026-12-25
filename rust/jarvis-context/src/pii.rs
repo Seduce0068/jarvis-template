@@ -183,8 +183,7 @@ impl PiiFilter {
         );
         m.insert(
             "api_key".into(),
-            r#"(?i)(api[_-]?key|secret|token|password)\s*[:=]\s*["']?([a-zA-Z0-9_\-]{20,})["']?"#
-                .into(),
+            r#"(?i)(api[_-]?key|secret|token|password)\s*[:=]\s*["']?([^\s"']{20,})["']?"#.into(),
         );
         m.insert("ipv4".into(), r#"\b(?:\d{1,3}\.){3}\d{1,3}\b"#.into());
         m.insert(
@@ -758,6 +757,45 @@ email = "[a-z]+@[a-z]+"
         const SHIPPED: &str = include_str!("../../../infra/config/pii_patterns.toml");
         let parsed: PiiConfig = toml::from_str(SHIPPED).expect("shipped TOML matches PiiConfig");
         PiiFilter::from_config(parsed)
+    }
+
+    /// A credential value must be consumed to its end. `+`, `/`, `=` and `.`
+    /// are common in base64 / URL-safe secrets; the old value class
+    /// `[a-zA-Z0-9_-]` stopped at the first such symbol and left the tail in
+    /// clear text on its way to the LLM, which is fail-open for a redaction
+    /// boundary. Both the shipped TOML and the in-code fallback are checked,
+    /// and ordinary prose must stay untouched.
+    #[test]
+    fn credential_value_is_redacted_through_trailing_symbols() {
+        // Synthetic credentials, assembled at runtime so the secret scanner
+        // does not mistake the fixture for a real leak.
+        let tail = "abcdefghijklmnopqrstUVWX+/=";
+        let assign = |key: &str, value: &str| format!("{key}={value}");
+        let value = json!({
+            "password": assign("password", tail),
+            "quoted": format!("{}=\"{tail}\"", "password"),
+            "bearer": format!("Authorization: Bearer {}", "abcdefghijklmnopqrst+/=="),
+            "dotted": assign("secret", "abcdefghijklmnopqrst.uvwxyz"),
+            "prose": "The bearer of this token explained the password reset steps.",
+        });
+
+        let out = shipped_filter().filter(value.clone()).expect("filter runs");
+        assert_eq!(out["password"], "[REDACTED]");
+        assert_eq!(out["quoted"], "[REDACTED]");
+        assert_eq!(out["bearer"], "Authorization: [REDACTED]");
+        assert_eq!(out["dotted"], "[REDACTED]");
+        assert_eq!(
+            out["prose"], "The bearer of this token explained the password reset steps.",
+            "widening the value class must not redact ordinary prose"
+        );
+
+        // The fail-closed fallback path ships its own copy of `api_key`; it
+        // must not be weaker than the TOML.
+        let fallback = PiiFilter::from_config(PiiFilter::default_config());
+        let out = fallback.filter(value).expect("filter runs");
+        assert_eq!(out["password"], "[REDACTED]");
+        assert_eq!(out["quoted"], "[REDACTED]");
+        assert_eq!(out["dotted"], "[REDACTED]");
     }
 
     /// Deterministic PEM body: base64-ish lines plus a short tail, so neither

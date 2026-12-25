@@ -23,7 +23,7 @@ status: draft
 | 項目 | 内容 |
 | --- | --- |
 | test item | `jarvis-event` の webhook 変換と `try_emit_event` |
-| 根拠 | todo.md（`../todo.md`、公開テンプレート未同梱） P1-9, P1-11, P2-1 |
+| 根拠 | [todo.md](../todo.md) P1-9, P1-11, P2-1 |
 | 判定基準 | 実装の観測可能挙動と既存 Rust テストの期待値 |
 | 対象外 | webhook 認証 (P1-12 で設計判断待ち)、実 OpenCode 呼び出し |
 | プロファイル | `web-api-l2-moderate` を参照した tailored |

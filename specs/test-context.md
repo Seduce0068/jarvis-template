@@ -23,7 +23,7 @@ status: draft
 | 項目 | 内容 |
 | --- | --- |
 | test item | `jarvis-context` の `PiiFilter`、`reorder_by_ids`、`attach_scores` |
-| 根拠 | todo.md（`../todo.md`、公開テンプレート未同梱） P1-9, P1-1, P0-11 |
+| 根拠 | [todo.md](../todo.md) P1-9, P1-1, P0-11 |
 | 判定基準 | 実装の観測可能挙動と既存 Rust テストの期待値 |
 | 対象外 | PostgreSQL/Qdrant 実機、embedding モデル精度 |
 | プロファイル | `web-api-l2-moderate` を参照した tailored |

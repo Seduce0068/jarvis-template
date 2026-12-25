@@ -178,7 +178,9 @@ fn emit_enqueues_event_when_channel_has_capacity() {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
     let normalizer = Normalizer::with_event_tx(tx);
 
-    normalizer.emit(test_event(1, "state_changed"));
+    normalizer
+        .emit(test_event(1, "state_changed"))
+        .expect("event accepted");
 
     let queued = rx.try_recv().expect("event accepted");
     assert_eq!(queued.id, uuid::Uuid::from_u128(1));
@@ -188,14 +190,20 @@ fn emit_enqueues_event_when_channel_has_capacity() {
 }
 
 #[test]
-fn emit_drops_overflow_event_instead_of_blocking() {
+fn emit_reports_overflow_instead_of_dropping_silently() {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
     let normalizer = Normalizer::with_event_tx(tx);
 
     for seq in 0..EVENT_CHANNEL_CAPACITY {
-        normalizer.emit(test_event(seq as u128, "probe"));
+        normalizer
+            .emit(test_event(seq as u128, "probe"))
+            .expect("capacity event accepted");
     }
-    normalizer.emit(test_event(EVENT_CHANNEL_CAPACITY as u128, "overflow"));
+    assert_eq!(
+        normalizer.emit(test_event(EVENT_CHANNEL_CAPACITY as u128, "overflow")),
+        Err(StatusCode::SERVICE_UNAVAILABLE),
+        "a full channel must be reported, not silently dropped"
+    );
 
     let mut received = 0;
     while let Ok(event) = rx.try_recv() {
@@ -212,7 +220,9 @@ fn event_sender_shares_the_same_bounded_capacity() {
     let cloned = normalizer.event_sender();
 
     for seq in 0..EVENT_CHANNEL_CAPACITY {
-        normalizer.emit(test_event(seq as u128, "probe"));
+        normalizer
+            .emit(test_event(seq as u128, "probe"))
+            .expect("capacity event accepted");
     }
     try_emit_event(
         &cloned,
@@ -284,13 +294,21 @@ fn webhook_spans_do_not_record_raw_payloads() {
             let state = || State(Arc::new(Normalizer::with_event_tx(tx.clone())));
 
             let ha_payload = json!({"event_type": "state_changed", "body": HA_SECRET});
-            ha_webhook(state(), BareJson(Json(ha_payload))).await;
+            ha_webhook(state(), BareJson(Json(ha_payload)))
+                .await
+                .expect("webhook accepted");
             let android_payload = json!({"type": "device_update", "body": ANDROID_SECRET});
-            android_webhook(state(), BareJson(Json(android_payload))).await;
+            android_webhook(state(), BareJson(Json(android_payload)))
+                .await
+                .expect("webhook accepted");
             let gmail_payload = json!({"message": {"body": GMAIL_SECRET}});
-            gmail_webhook(state(), BareJson(Json(gmail_payload))).await;
+            gmail_webhook(state(), BareJson(Json(gmail_payload)))
+                .await
+                .expect("webhook accepted");
             let calendar_payload = json!({"event": {"body": CALENDAR_SECRET}});
-            calendar_webhook(state(), BareJson(Json(calendar_payload))).await;
+            calendar_webhook(state(), BareJson(Json(calendar_payload)))
+                .await
+                .expect("webhook accepted");
         });
     });
 
@@ -440,7 +458,7 @@ fn emit_preserves_correlation_id_and_timestamp_through_bounded_channel() {
     let normalizer = Normalizer::with_event_tx(tx);
     let event = test_event(31, "correlation_probe");
 
-    normalizer.emit(event.clone());
+    normalizer.emit(event.clone()).expect("event accepted");
 
     let queued = rx.try_recv().expect("event accepted");
     assert_eq!(queued.id, event.id);
@@ -460,16 +478,22 @@ fn webhook_handlers_generate_distinct_ids_and_correlation_ids_per_call() {
         let (tx, mut rx) = mpsc::channel(8);
         let state = || State(Arc::new(Normalizer::with_event_tx(tx.clone())));
 
-        ha_webhook(
-            state(),
-            BareJson(Json(json!({"event_type": "state_changed"}))),
-        )
-        .await;
-        ha_webhook(
-            state(),
-            BareJson(Json(json!({"event_type": "state_changed"}))),
-        )
-        .await;
+        assert_eq!(
+            ha_webhook(
+                state(),
+                BareJson(Json(json!({"event_type": "state_changed"}))),
+            )
+            .await,
+            Ok(StatusCode::OK)
+        );
+        assert_eq!(
+            ha_webhook(
+                state(),
+                BareJson(Json(json!({"event_type": "state_changed"}))),
+            )
+            .await,
+            Ok(StatusCode::OK)
+        );
 
         let first = rx.try_recv().expect("first event accepted");
         let second = rx.try_recv().expect("second event accepted");
@@ -477,6 +501,68 @@ fn webhook_handlers_generate_distinct_ids_and_correlation_ids_per_call() {
         assert_ne!(first.correlation_id, second.correlation_id);
         assert!(!first.correlation_id.is_empty());
         assert!(!second.correlation_id.is_empty());
+    });
+}
+
+/// Drives every 8085 webhook handler once with a valid body so the tests
+/// below can assert the shared ingress contract for all four routes.
+async fn call_all_webhooks(state: impl Fn() -> State<Arc<Normalizer>>) -> [WebhookResult; 4] {
+    [
+        ha_webhook(
+            state(),
+            BareJson(Json(json!({"event_type": "state_changed"}))),
+        )
+        .await,
+        android_webhook(state(), BareJson(Json(json!({"type": "device_update"})))).await,
+        gmail_webhook(state(), BareJson(Json(json!({"message": {}})))).await,
+        calendar_webhook(state(), BareJson(Json(json!({"event": {}})))).await,
+    ]
+}
+
+/// Regression: a saturated queue used to be acknowledged with 200 because
+/// the handlers discarded `emit`'s outcome, so senders treated the lost
+/// event as delivered. Every webhook must answer 503 instead.
+#[test]
+fn webhook_handlers_answer_503_when_the_event_channel_is_full() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime builds");
+    runtime.block_on(async {
+        // Capacity 1 plus one queued event makes the next send genuinely
+        // Full; the receiver stays alive so this is not the Closed case.
+        let (tx, _rx) = mpsc::channel::<UnifiedEvent>(1);
+        tx.try_send(test_event(1, "queued"))
+            .expect("channel primed");
+        let state = || State(Arc::new(Normalizer::with_event_tx(tx.clone())));
+
+        for result in call_all_webhooks(state).await {
+            assert_eq!(
+                result,
+                Err(StatusCode::SERVICE_UNAVAILABLE),
+                "a rejected event must not be acknowledged with 200"
+            );
+        }
+    });
+}
+
+/// Same contract once the worker is gone: ingress must not claim success
+/// when no receiver can process the event.
+#[test]
+fn webhook_handlers_answer_503_when_the_event_channel_is_closed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime builds");
+    runtime.block_on(async {
+        let (tx, rx) = mpsc::channel::<UnifiedEvent>(1);
+        drop(rx);
+        assert!(tx.is_closed());
+        let state = || State(Arc::new(Normalizer::with_event_tx(tx.clone())));
+
+        for result in call_all_webhooks(state).await {
+            assert_eq!(result, Err(StatusCode::SERVICE_UNAVAILABLE));
+        }
     });
 }
 
@@ -513,7 +599,7 @@ fn overflow_warning_records_event_metadata_without_payload() {
     let logs = String::from_utf8(captured).expect("logs are utf-8");
 
     assert!(
-        logs.contains("event channel full; dropping event"),
+        logs.contains("event channel full; rejecting event"),
         "overflow warning not captured: {logs}"
     );
     assert!(logs.contains("event_type=overflow"), "event_type absent");
@@ -787,7 +873,9 @@ async fn new_wires_injected_ports_into_worker_task() {
     .await
     .expect("normalizer builds with injected ports");
 
-    normalizer.emit(test_event(78, "worker_seam_probe"));
+    normalizer
+        .emit(test_event(78, "worker_seam_probe"))
+        .expect("event accepted");
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while probe.context_calls.load(Ordering::SeqCst) == 0 && tokio::time::Instant::now() < deadline

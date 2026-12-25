@@ -22,33 +22,49 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::{info, instrument};
 
-/// Capacity of the bounded event channel. Producers never block: when the
-/// queue is full the event is logged and dropped (see [`try_emit_event`]).
+/// Capacity of the bounded event channel. Producers never block: a full
+/// queue is reported to the caller instead (see [`submit_event`]).
 const EVENT_CHANNEL_CAPACITY: usize = 1024;
 
 /// Non-blocking submission to the bounded event channel.
 ///
-/// A full channel sheds load instead of growing memory without limit or
-/// blocking webhook handlers: the event is logged at WARN level and dropped.
-/// This is shared by webhook `emit` calls and the Home Assistant listener
-/// bridge in `lib.rs` so both paths obey the same backpressure policy.
-pub(crate) fn try_emit_event(sender: &mpsc::Sender<UnifiedEvent>, event: UnifiedEvent) {
+/// Returns `503 SERVICE UNAVAILABLE` when the queue is full or the receiver
+/// is gone, so request/response ingress (the 8085 webhooks and `/v1/events`)
+/// can ask the sender to retry instead of acknowledging a lost event. Only
+/// event metadata is logged, never the payload.
+pub(crate) fn submit_event(
+    sender: &mpsc::Sender<UnifiedEvent>,
+    event: UnifiedEvent,
+) -> std::result::Result<(), StatusCode> {
     match sender.try_send(event) {
-        Ok(()) => {}
+        Ok(()) => Ok(()),
         Err(mpsc::error::TrySendError::Full(event)) => {
             tracing::warn!(
                 event_type = %event.event_type,
                 source = %event.source,
                 capacity = EVENT_CHANNEL_CAPACITY,
-                "event channel full; dropping event"
+                "event channel full; rejecting event"
             );
+            Err(StatusCode::SERVICE_UNAVAILABLE)
         }
-        Err(mpsc::error::TrySendError::Closed(_)) => {
-            // Receiver gone (shutdown): keep the previous silent-drop
-            // behaviour without adding noise to the shutdown path.
-            tracing::debug!("event channel closed; dropping event");
+        Err(mpsc::error::TrySendError::Closed(event)) => {
+            tracing::warn!(
+                event_type = %event.event_type,
+                source = %event.source,
+                "event channel closed; rejecting event"
+            );
+            Err(StatusCode::SERVICE_UNAVAILABLE)
         }
     }
+}
+
+/// Shedding wrapper for producers without a response channel.
+///
+/// The Home Assistant listener bridge in `sources.rs` cannot ask Home Assistant
+/// to retry, so a rejected event (already logged by [`submit_event`]) is
+/// dropped here.
+pub(crate) fn try_emit_event(sender: &mpsc::Sender<UnifiedEvent>, event: UnifiedEvent) {
+    let _ = submit_event(sender, event);
 }
 
 /// Fixed-vocabulary classification of a failed event-processing chain.
@@ -123,8 +139,13 @@ impl Normalizer {
         Ok(normalizer)
     }
 
-    pub fn emit(&self, event: UnifiedEvent) {
-        try_emit_event(&self.event_tx, event);
+    /// Submit an event for processing without blocking.
+    ///
+    /// Returns 503 when the bounded channel is full or closed; see
+    /// [`submit_event`]. Producers that cannot retry (the Home Assistant
+    /// listener bridge) use [`try_emit_event`], which sheds instead.
+    pub fn emit(&self, event: UnifiedEvent) -> std::result::Result<(), StatusCode> {
+        submit_event(&self.event_tx, event)
     }
 
     /// Clone of the bounded channel sender used to submit events for
@@ -664,11 +685,18 @@ fn calendar_webhook_event(
     }
 }
 
+/// 8085 webhook ingress outcome: `Ok(200)` acknowledges an accepted event,
+/// `Err(503)` tells the sender to retry instead of losing it.
+type WebhookResult = std::result::Result<StatusCode, StatusCode>;
+
 // Webhook spans must not record `payload`: Gmail/Calendar/HA bodies can carry
 // message content and token-like strings into the tracing pipeline. Only the
 // handler name remains in the span; correlation ids are generated inside.
 #[instrument(skip(state, payload))]
-async fn ha_webhook(State(state): State<Arc<Normalizer>>, payload: BareJson<Value>) {
+async fn ha_webhook(
+    State(state): State<Arc<Normalizer>>,
+    payload: BareJson<Value>,
+) -> WebhookResult {
     // `BareJson` maps rejections to bare statuses before this line: 415 for a
     // missing Content-Type, 413 for an oversized body, 400 for bad syntax or a
     // type mismatch. The raw rejection text never reaches a response or a log.
@@ -679,11 +707,15 @@ async fn ha_webhook(State(state): State<Arc<Normalizer>>, payload: BareJson<Valu
         chrono::Utc::now(),
         uuid::Uuid::new_v4().to_string(),
     );
-    state.emit(event);
+    state.emit(event)?;
+    Ok(StatusCode::OK)
 }
 
 #[instrument(skip(state, payload))]
-async fn android_webhook(State(state): State<Arc<Normalizer>>, payload: BareJson<Value>) {
+async fn android_webhook(
+    State(state): State<Arc<Normalizer>>,
+    payload: BareJson<Value>,
+) -> WebhookResult {
     let BareJson(Json(payload)) = payload;
     let event = android_webhook_event(
         payload,
@@ -691,11 +723,15 @@ async fn android_webhook(State(state): State<Arc<Normalizer>>, payload: BareJson
         chrono::Utc::now(),
         uuid::Uuid::new_v4().to_string(),
     );
-    state.emit(event);
+    state.emit(event)?;
+    Ok(StatusCode::OK)
 }
 
 #[instrument(skip(state, payload))]
-async fn gmail_webhook(State(state): State<Arc<Normalizer>>, payload: BareJson<Value>) {
+async fn gmail_webhook(
+    State(state): State<Arc<Normalizer>>,
+    payload: BareJson<Value>,
+) -> WebhookResult {
     let BareJson(Json(payload)) = payload;
     let event = gmail_webhook_event(
         payload,
@@ -703,11 +739,15 @@ async fn gmail_webhook(State(state): State<Arc<Normalizer>>, payload: BareJson<V
         chrono::Utc::now(),
         uuid::Uuid::new_v4().to_string(),
     );
-    state.emit(event);
+    state.emit(event)?;
+    Ok(StatusCode::OK)
 }
 
 #[instrument(skip(state, payload))]
-async fn calendar_webhook(State(state): State<Arc<Normalizer>>, payload: BareJson<Value>) {
+async fn calendar_webhook(
+    State(state): State<Arc<Normalizer>>,
+    payload: BareJson<Value>,
+) -> WebhookResult {
     let BareJson(Json(payload)) = payload;
     let event = calendar_webhook_event(
         payload,
@@ -715,7 +755,8 @@ async fn calendar_webhook(State(state): State<Arc<Normalizer>>, payload: BareJso
         chrono::Utc::now(),
         uuid::Uuid::new_v4().to_string(),
     );
-    state.emit(event);
+    state.emit(event)?;
+    Ok(StatusCode::OK)
 }
 
 #[cfg(test)]

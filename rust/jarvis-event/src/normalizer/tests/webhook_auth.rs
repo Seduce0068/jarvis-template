@@ -134,6 +134,46 @@ async fn webhook_router_enforces_token_and_forwards_the_event() {
     assert_eq!(event.event_type, "state_changed");
 }
 
+/// Backpressure: once the bounded queue is full every webhook route must
+/// answer the retryable 503 instead of the 200 that made senders treat a
+/// lost event as delivered. The receiver stays alive, so this is the Full
+/// case rather than Closed.
+#[tokio::test]
+async fn webhook_router_answers_503_when_the_event_channel_is_full() {
+    let (tx, _rx) = mpsc::channel(1);
+    tx.try_send(UnifiedEvent {
+        id: uuid::Uuid::from_u128(1),
+        source: EventSource::Manual,
+        event_type: "queued".into(),
+        payload: json!({}),
+        timestamp: chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("valid timestamp"),
+        correlation_id: "corr-queued".into(),
+    })
+    .expect("channel primed");
+    let normalizer = Arc::new(Normalizer::with_event_tx(tx));
+    let auth = WebhookAuth::new(Some(WEBHOOK_TEST_TOKEN.to_owned()), None);
+    let app = webhook_router(normalizer, auth);
+
+    for (path, body) in [
+        ("/webhook/ha", r#"{"event_type":"state_changed"}"#),
+        ("/webhook/android", r#"{"type":"device_update"}"#),
+        ("/webhook/gmail", r#"{"message":{}}"#),
+        ("/webhook/calendar", r#"{"event":{}}"#),
+    ] {
+        let mut request = webhook_request(path, body);
+        request.headers_mut().insert(
+            crate::config::EVENT_TOKEN_HEADER,
+            HeaderValue::from_static(WEBHOOK_TEST_TOKEN),
+        );
+        let response = app.clone().oneshot(request).await.expect("router responds");
+        assert_eq!(
+            response.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{path} must not acknowledge a rejected event"
+        );
+    }
+}
+
 /// Issue #6: all four webhook routes sit behind the same gate. Without a
 /// credential every one answers 401 with an empty body and emits nothing;
 /// with the correct token every one reaches its handler and the channel.

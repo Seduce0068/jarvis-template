@@ -1,0 +1,3 @@
+{"event":"tool_call","component":"JarvisMcpGateway","tool":"FilesystemRead","mode":"execute","tool_schema":"FilesystemReadV1","schema_valid":true,"args":{"path":"redacted"},"preconditions":{"principal_allowed":true,"within_workspace_root":true}}
+{"event":"human_approval","component":"JarvisMcpGateway","tool":"ShellExecute","approval_id":"redacted"}
+{"event":"tool_call","component":"JarvisMcpGateway","tool":"ShellExecute","mode":"execute","tool_schema":"ShellExecuteV1","schema_valid":true,"args":{"cmd":"redacted"},"preconditions":{"principal_allowed":true,"kill_switch_inactive":true}}

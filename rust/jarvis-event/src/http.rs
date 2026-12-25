@@ -1,7 +1,7 @@
 //! HTTP/REST for Event Normalizer
 
 use crate::config::{EVENT_TOKEN_HEADER, ingress_admin_token, opencode_probe_url};
-use crate::normalizer::Normalizer;
+use crate::normalizer::{Normalizer, submit_event};
 use axum::{
     Json, Router,
     extract::State,
@@ -12,7 +12,6 @@ use axum::{
 use jarvis_core::{BareJson, EventSource, HEALTH_OK_BODY, UnifiedEvent};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
-use tokio::sync::mpsc;
 use tracing::instrument;
 
 /// Handle for the process-wide Prometheus recorder.
@@ -73,39 +72,6 @@ fn emit_response(event: &UnifiedEvent) -> EmitEventResponse {
     EmitEventResponse {
         success: true,
         event_id: event.id.to_string(),
-    }
-}
-
-/// Non-blocking submission for `/v1/events`.
-///
-/// `Normalizer::emit` intentionally logs and drops on a full bounded channel;
-/// an API caller would see `success: true` and never learn that its event was
-/// lost. Submitting through the cloned sender from `event_sender()` lets this
-/// handler surface rejection as a retryable 503 instead, while leaving the
-/// webhook/bridge `emit` path unchanged. Only event metadata is logged — never
-/// the payload.
-fn submit_event(
-    sender: &mpsc::Sender<UnifiedEvent>,
-    event: UnifiedEvent,
-) -> Result<(), StatusCode> {
-    match sender.try_send(event) {
-        Ok(()) => Ok(()),
-        Err(mpsc::error::TrySendError::Full(event)) => {
-            tracing::warn!(
-                event_type = %event.event_type,
-                source = %event.source,
-                "/v1/events: event channel full; rejecting with 503"
-            );
-            Err(StatusCode::SERVICE_UNAVAILABLE)
-        }
-        Err(mpsc::error::TrySendError::Closed(event)) => {
-            tracing::warn!(
-                event_type = %event.event_type,
-                source = %event.source,
-                "/v1/events: event channel closed; rejecting with 503"
-            );
-            Err(StatusCode::SERVICE_UNAVAILABLE)
-        }
     }
 }
 
@@ -348,6 +314,7 @@ pub async fn serve(normalizer: Arc<Normalizer>, addr: std::net::SocketAddr) -> a
 mod tests {
     use super::*;
     use serde_json::json;
+    use tokio::sync::mpsc;
 
     /// I99-C: the healthy wire body is the shared `jarvis-core` literal and a
     /// degraded answer is a 503 with one complete fixed body.

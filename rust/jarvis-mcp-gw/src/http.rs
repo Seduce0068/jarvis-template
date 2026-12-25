@@ -47,8 +47,14 @@ struct ExecuteToolResponse {
 }
 
 /// Header carrying the data-plane client token on the HTTP listener. Backed by
-/// `client_token` only; the administrative credential is never accepted here.
+/// `client_token` (or its legacy `admin_token` fallback), never by the
+/// administrative credential when a dedicated client token is configured.
 const CLIENT_TOKEN_HEADER: &str = "x-jarvis-client-token";
+
+/// Pre-split header, still accepted on the data plane for the migration
+/// window. It is only ever compared against the data-plane credential, so it
+/// does not grant any extra authority: `RegisterMcpServer` stays admin-only.
+const LEGACY_ADMIN_TOKEN_HEADER: &str = "x-jarvis-admin-token";
 
 /// Fixed wording for authorization denials, shared with the gRPC adapter so
 /// both transports return the same phrase. Tool/principal names are omitted
@@ -115,17 +121,18 @@ fn fixed_size_digest_eq(a: &str, b: &str) -> bool {
 /// (`/v1/execute` and `/mcp`).
 ///
 /// The expected value is [`crate::config::McpGatewayConfig::data_plane_token`]:
-/// `client_token` only. Keeping the data plane on a separate credential means
-/// neither side can be replayed against the other.
+/// `client_token` when set, else the legacy `admin_token` fallback. Keeping the
+/// data plane on a separate credential means a client credential can never be
+/// replayed against `RegisterMcpServer`.
 ///
 /// When no data-plane credential is configured the listener keeps its
 /// historical unauthenticated behavior so existing loopback clients keep
-/// working, unless an administrative token is configured: then
-/// [`crate::config::McpGatewayConfig::data_plane_is_locked`] makes the data
-/// plane answer 401 rather than fall back to the admin secret. When a token is
-/// set, callers must send the exact value in `x-jarvis-client-token`. A blank
-/// or whitespace-only header is never a credential, even against a blank
-/// configured value (which `load()` rejects at startup).
+/// working. Unlike gRPC's administrative RPCs, the HTTP data plane is
+/// deliberately *not* fail-closed when no token is configured. When a token is
+/// set, callers must send the exact value in `x-jarvis-client-token`; the
+/// pre-split `x-jarvis-admin-token` is still accepted for the migration
+/// window. A blank or whitespace-only header is never a credential, even
+/// against a blank configured value (which `load()` rejects at startup).
 ///
 /// This gate is intentionally separate from the policy service's
 /// approval-token middleware (`x-jarvis-approval-token`): the two protect
@@ -136,9 +143,6 @@ async fn require_client_token(
     next: axum::middleware::Next,
 ) -> Result<axum::response::Response, axum::http::StatusCode> {
     let Some(expected) = gateway.config.data_plane_token() else {
-        if gateway.config.data_plane_is_locked() {
-            return Err(axum::http::StatusCode::UNAUTHORIZED);
-        }
         return Ok(next.run(request).await);
     };
     // Startup validation rejects a blank configured token; this is the
@@ -146,14 +150,14 @@ async fn require_client_token(
     if expected.trim().is_empty() {
         return Err(axum::http::StatusCode::UNAUTHORIZED);
     }
-    let provided = request
-        .headers()
-        .get(CLIENT_TOKEN_HEADER)
-        .and_then(|value| value.to_str().ok());
+    let headers = request.headers();
+    let provided = [CLIENT_TOKEN_HEADER, LEGACY_ADMIN_TOKEN_HEADER]
+        .iter()
+        .filter_map(|header| headers.get(*header).and_then(|v| v.to_str().ok()));
     // Fixed-size digest comparison, mirroring the gRPC gate and
     // kill_switch::constant_time_eq: both operands are `[u8; 32]` SHA-256
     // digests and the XOR fold always visits 32 bytes.
-    let authorized = provided.is_some_and(|p| {
+    let authorized = provided.into_iter().any(|p| {
         // A blank header must not authenticate an empty expected value
         // through the digest comparison (R4-FIX a).
         if p.trim().is_empty() {

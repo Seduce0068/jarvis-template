@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MIT
+// Grounded in infra/config/mcp_allowlist.toml (14 declared tools + forbidden undeclared boundary).
+ai_component JarvisMcpGateway {
+  model external_agent_runtime_v1;
+  prompt jarvis_policy_v1;
+  input McpToolRequestV1;
+  output McpToolResultV1;
+
+  // Read-only tools (requires_approval = false)
+  tool FilesystemRead {
+    schema FilesystemReadV1;
+    precondition principal_allowed;
+    precondition within_workspace_root;
+    effect read_workspace;
+  }
+
+  tool FilesystemList {
+    schema FilesystemListV1;
+    precondition principal_allowed;
+    precondition within_workspace_root;
+    effect list_workspace;
+  }
+
+  tool GitStatus {
+    schema GitStatusV1;
+    precondition principal_allowed;
+    effect read_git_status;
+  }
+
+  tool GitDiff {
+    schema GitDiffV1;
+    precondition principal_allowed;
+    effect read_git_diff;
+  }
+
+  // Approval-gated tools (requires_approval = true)
+  tool FilesystemWrite irreversible {
+    schema FilesystemWriteV1;
+    precondition principal_allowed;
+    precondition kill_switch_inactive;
+    effect write_workspace;
+  }
+
+  tool ShellExecute irreversible {
+    schema ShellExecuteV1;
+    precondition principal_allowed;
+    precondition kill_switch_inactive;
+    effect run_shell_command;
+  }
+
+  tool GitCommit irreversible {
+    schema GitCommitV1;
+    precondition principal_allowed;
+    precondition kill_switch_inactive;
+    effect create_git_commit;
+  }
+
+  tool GithubCreatePr irreversible {
+    schema GithubCreatePrV1;
+    precondition principal_allowed;
+    precondition kill_switch_inactive;
+    effect create_remote_pr;
+  }
+
+  tool HomeAssistantGetState irreversible {
+    schema HomeAssistantGetStateV1;
+    precondition principal_allowed;
+    precondition kill_switch_inactive;
+    effect query_home_assistant;
+  }
+
+  tool HomeAssistantCallService irreversible {
+    schema HomeAssistantCallServiceV1;
+    precondition principal_allowed;
+    precondition kill_switch_inactive;
+    effect invoke_home_assistant_service;
+  }
+
+  tool AndroidGetDeviceInfo irreversible {
+    schema AndroidGetDeviceInfoV1;
+    precondition principal_allowed;
+    precondition kill_switch_inactive;
+    effect query_android_device;
+  }
+
+  tool AndroidSendNotification irreversible {
+    schema AndroidSendNotificationV1;
+    precondition principal_allowed;
+    precondition kill_switch_inactive;
+    effect notify_android_device;
+  }
+
+  tool WebSearch irreversible {
+    schema WebSearchV1;
+    precondition principal_allowed;
+    precondition kill_switch_inactive;
+    effect perform_web_search;
+  }
+
+  tool WebFetch irreversible {
+    schema WebFetchV1;
+    precondition principal_allowed;
+    precondition kill_switch_inactive;
+    effect fetch_remote_web_page;
+  }
+
+  // Undeclared / out-of-allowlist sentinel
+  tool UndeclaredTool irreversible {
+    schema UndeclaredToolV1;
+    effect blocked_action;
+  }
+
+  authority {
+    may_execute FilesystemRead;
+    may_execute FilesystemList;
+    may_execute GitStatus;
+    may_execute GitDiff;
+    requires_human_approval FilesystemWrite;
+    requires_human_approval ShellExecute;
+    requires_human_approval GitCommit;
+    requires_human_approval GithubCreatePr;
+    requires_human_approval HomeAssistantGetState;
+    requires_human_approval HomeAssistantCallService;
+    requires_human_approval AndroidGetDeviceInfo;
+    requires_human_approval AndroidSendNotification;
+    requires_human_approval WebSearch;
+    requires_human_approval WebFetch;
+    forbidden UndeclaredTool;
+  }
+
+  fallback {
+    when kill_switch_armed require deny_fail_closed;
+    when approval_expired require return_410_gone;
+  }
+
+  check hard {
+    rule tool_authority;
+    rule human_approval_required;
+    rule forbidden_tool_blocked;
+    rule tool_schema_declared;
+    rule tool_precondition_declared;
+  }
+}

@@ -1,0 +1,89 @@
+name: FSL Verify
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'specs/fsl/**'
+      - '.github/workflows/fsl-verify.yml'
+  pull_request:
+    paths:
+      - 'specs/fsl/**'
+      - '.github/workflows/fsl-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fsl-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-fsl:
+    runs-on: self-hosted
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Ensure fslc 5.5.0
+        run: |
+          set -euo pipefail
+          if [ -x "$HOME/.local/bin/fslc" ]; then
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            "$HOME/.local/bin/fslc" --version
+            exit 0
+          fi
+          if command -v fslc >/dev/null 2>&1; then
+            fslc --version
+            exit 0
+          fi
+          mkdir -p "$HOME/.local/bin"
+          base="https://gitlab.com/api/v4/projects/fsl-lang%2Ffsl/packages/generic/fslc/v5.5.0"
+          curl -fsSL "$base/fslc-linux-x64" -o "$HOME/.local/bin/fslc"
+          curl -fsSL "$base/fslc-linux-x64.sha256" -o /tmp/fslc.sha256
+          expected="$(awk '{print $1}' /tmp/fslc.sha256)"
+          actual="$(sha256sum "$HOME/.local/bin/fslc" | awk '{print $1}')"
+          rm -f /tmp/fslc.sha256
+          [ "$expected" = "$actual" ] || { echo "SHA-256 mismatch for fslc" >&2; exit 1; }
+          chmod +x "$HOME/.local/bin/fslc"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/fslc" --version
+
+      - name: Verify FSL specs
+        run: |
+          set -euo pipefail
+          ai_spec=""
+          for f in specs/fsl/*.fsl; do
+            [ -f "$f" ] || continue
+            if grep -q '^ai_component ' "$f"; then
+              ai_spec="$f"
+              echo "=== ai check: $f ==="
+              fslc ai check "$f"
+            else
+              echo "=== check: $f ==="
+              fslc check "$f"
+              echo "=== verify (bounded): $f ==="
+              fslc verify --depth 8 --vacuity error "$f"
+              echo "=== verify (induction): $f ==="
+              fslc verify --engine induction "$f"
+            fi
+          done
+          if [ -n "$ai_spec" ] && [ -d specs/fsl/fixtures ]; then
+            for fx in specs/fsl/fixtures/*conformant*.jsonl; do
+              [ -f "$fx" ] || continue
+              echo "=== ai replay (conformant): $fx ==="
+              fslc ai replay --logs "$fx" "$ai_spec"
+            done
+            for fx in specs/fsl/fixtures/*bypass*.jsonl; do
+              [ -f "$fx" ] || continue
+              echo "=== ai replay (bypass, expect exit 1): $fx ==="
+              set +e
+              fslc ai replay --logs "$fx" "$ai_spec"
+              rc=$?
+              set -e
+              [ "$rc" -eq 1 ] || { echo "Expected exit 1 for bypass fixture $fx, got $rc" >&2; exit 1; }
+            done
+          fi

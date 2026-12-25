@@ -1,0 +1,152 @@
+fsl 5
+// Grounded in specs/test-policy-approval.md (REQ-1..REQ-15).
+spec JarvisPolicyApproval {
+  entity ReqId
+  number Count
+  const MAX_PENDING = 2
+
+  enum Status {
+    Empty, Pending, Approved, Denied, Expired
+  }
+
+  enum Role {
+    Unauthorized, ApiToken, AdminToken
+  }
+
+  def valid_move(a: Status, b: Status) =
+    a == b
+    or (a == Empty and b == Pending)
+    or (a == Pending and b == Approved)
+    or (a == Pending and b == Denied)
+    or (a == Pending and b == Expired)
+
+  state {
+    kill_switch: Bool,
+    status: Map<ReqId, Status>,
+    pending_count: Count,
+    executed: Map<ReqId, Bool>
+  }
+
+  init {
+    kill_switch = false
+    pending_count = 0
+    forall r: ReqId {
+      status[r] = Empty
+      executed[r] = false
+    }
+  }
+
+  @requirement("REQ-1", "kill switch の発動は管理者トークン一致時のみ成功する")
+  action arm_kill_switch(actor: Role) {
+    requires actor == AdminToken
+    kill_switch = true
+  }
+
+  @requirement("REQ-3", "kill switch 非発動・認証済み・上限未満・未登録 ID のときのみ承認要求を受け付ける")
+  action request_approval(r: ReqId, actor: Role) {
+    requires actor == ApiToken or actor == AdminToken
+    requires kill_switch == false
+    requires status[r] == Empty
+    requires pending_count < MAX_PENDING
+    status[r] = Pending
+    pending_count = pending_count + 1
+  }
+
+  @requirement("REQ-12", "approve は AdminToken のみ許可し自己承認を防ぐ")
+  action approve(r: ReqId, actor: Role) {
+    requires actor == AdminToken
+    requires kill_switch == false
+    requires status[r] == Pending
+    status[r] = Approved
+    pending_count = pending_count - 1
+  }
+
+  @requirement("REQ-12", "deny は AdminToken のみ許可し保留を Denied へ遷移させる")
+  action deny(r: ReqId, actor: Role) {
+    requires actor == AdminToken
+    requires kill_switch == false
+    requires status[r] == Pending
+    status[r] = Denied
+    pending_count = pending_count - 1
+  }
+
+  @requirement("REQ-10", "期限切れは保留から Expired へ遷移し再決定不可")
+  action expire(r: ReqId) {
+    requires status[r] == Pending
+    status[r] = Expired
+    pending_count = pending_count - 1
+  }
+
+  @requirement("REQ-15", "mcp-gw 実行時は承認済みかつ kill switch 非発動を再判定する")
+  action execute_tool(r: ReqId) {
+    requires kill_switch == false
+    requires status[r] == Approved
+    requires executed[r] == false
+    executed[r] = true
+  }
+
+  @requirement("REQ-8", "pending_count は常に status[r] == Pending の件数と一致する")
+  invariant PendingCountMatchesMap {
+    pending_count == count(r: ReqId where status[r] == Pending)
+  }
+
+  @requirement("REQ-8", "保留件数は常に MAX_PENDING 以下を保つ")
+  invariant PendingWithinCap {
+    pending_count <= MAX_PENDING
+  }
+
+  @requirement("REQ-15", "実行済みツールは必ず承認済みである")
+  invariant ExecutedRequiresApproval {
+    forall r: ReqId {
+      executed[r] => status[r] == Approved
+    }
+  }
+
+  @requirement("REQ-10", "状態遷移は許可されたエッジのみを辿り終端状態から戻らない")
+  trans ValidStatusMoves {
+    forall r: ReqId {
+      valid_move(old(status[r]), status[r])
+    }
+  }
+
+  @requirement("REQ-3", "kill switch 発動後は新規受付・承認・却下・ツール実行が起きない")
+  trans KillSwitchBlocksMutations {
+    old(kill_switch) => (
+      kill_switch
+      and forall r: ReqId {
+        (old(status[r]) == status[r] or (old(status[r]) == Pending and status[r] == Expired))
+        and old(executed[r]) == executed[r]
+      }
+    )
+  }
+
+  @requirement("REQ-15", "実行済みフラグは単調増加であり巻き戻らない")
+  trans ExecutedIsMonotonic {
+    forall r: ReqId {
+      old(executed[r]) => executed[r]
+    }
+  }
+
+  reachable CanExecuteAfterApproval {
+    exists r: ReqId {
+      executed[r]
+    }
+  }
+
+  reachable CanReachDeniedAndExpired {
+    exists a: ReqId {
+      exists b: ReqId {
+        status[a] == Denied and status[b] == Expired
+      }
+    }
+  }
+
+  reachable CanArmKillSwitch {
+    kill_switch == true
+  }
+}
+
+verify {
+  instances ReqId = 2
+  values Count = 0..3
+}
