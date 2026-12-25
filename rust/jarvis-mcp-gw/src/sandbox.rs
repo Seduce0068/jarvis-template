@@ -172,11 +172,11 @@ impl Sandbox {
         })
     }
 
-    /// Test/embedding constructor with an explicit workspace root. The
-    /// `Unrestricted` value is a deliberate test-only bypass so direct
-    /// handler tests need no config; production always goes through
+    /// Test-only constructor with an explicit workspace root. The
+    /// `Unrestricted` value is compiled only under `cfg(test)` so direct
+    /// handler tests need no config while production always goes through
     /// [`Self::new`] with fail-closed config parsing.
-    #[allow(dead_code)]
+    #[cfg(test)]
     fn with_base(base: PathBuf) -> Self {
         Self {
             base_dir: base,
@@ -596,8 +596,9 @@ fn web_max_bytes(args: &Value) -> usize {
 /// reverting to unrestricted egress.
 #[derive(Clone, Debug)]
 enum EgressAllowlist {
-    /// Explicit test-only bypass used by [`Sandbox::with_base`]. The config
-    /// path never derives this variant from an empty value.
+    /// Explicit test-only bypass used by [`Sandbox::with_base`]. Compiled
+    /// only under `cfg(test)` so production builds cannot construct it.
+    #[cfg(test)]
     Unrestricted,
     /// No valid host patterns: all destinations are refused.
     DenyAll,
@@ -617,6 +618,7 @@ impl EgressAllowlist {
 
     fn allows(&self, host: &str) -> bool {
         match self {
+            #[cfg(test)]
             Self::Unrestricted => true,
             Self::DenyAll => false,
             Self::Hosts(entries) => {
@@ -641,6 +643,7 @@ fn ensure_host_allowed(url: &reqwest::Url, allowlist: &EgressAllowlist) -> Resul
     let host = url
         .host_str()
         .ok_or_else(|| client_error("url has no host"))?;
+    #[cfg(test)]
     if matches!(allowlist, EgressAllowlist::Unrestricted) {
         return Ok(());
     }
