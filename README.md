@@ -41,23 +41,31 @@ Git 追跡外で管理してください。
 | `docs/` | 設計・ローカル運用・バックアップ復旧ドキュメント | [docs/integration/index.md](docs/integration/index.md) |
 | `ci/` | レビューゲート参照定義と検証スクリプト | `ci/scripts/` |
 | `config/templates/` | 環境変数テンプレート | `config/templates/jarvis.env.example` |
-| `infra/config/` | ポリシー・PII・allowlist の設定雛形 | `infra/config/mcp_allowlist.toml` |
+| `infra/config/` | ポリシー・PII・allowlist 雛形 | `infra/config/mcp_allowlist.toml` |
 
 ## 同梱資産と利用者用意資産
 
-本テンプレートにはアプリ本体・設定雛形・検証ゲートを同梱していますが、ホスト固有の運用スクリプトや systemd unit 等は同梱していません。運用ランブック（`docs/integration/*`）内の `infra/scripts/*` / `infra/systemd/*` 参照は、利用者側（またはプライベート本体）で配置する資産を前提としています。
+本テンプレートにはアプリ本体・設定雛形・検証ゲートを同梱していますが、
+ホスト固有の運用スクリプトや systemd unit 等は同梱していません。
+運用ランブック（`docs/integration/*`）内の `infra/scripts/*` /
+`infra/systemd/*` 参照は、利用者側（またはプライベート本体）で配置する資産を
+前提としています。
 
-| 区分 | 資産パス | 本テンプレートでの扱い |
+| 区分 | 資産パス | 扱い |
 | --- | --- | --- |
-| 同梱資産 | `rust/`, `ui/` | サイドカー本体および承認コンソール UI を同梱 |
-| 同梱資産 | `infra/config/*` | Casbin / Cedar ポリシー・PII・MCP allowlist の設定雛形を同梱 |
-| 同梱資産 | `config/templates/*.env.example` | 環境変数テンプレートを同梱（実運用時は `.env` へコピーし Git 追跡外で管理） |
-| 同梱資産 | `Makefile`, `ci/`, `scripts/`, `.github/workflows/` | ローカルゲート（`make ci-local`）および CI 定義を同梱 |
-| 同梱資産 | `docs/`, `adr/`, `specs/` | 設計書・運用ランブック・ADR・テスト仕様を同梱 |
-| 利用者用意（非同梱） | `infra/systemd/*.{service,timer}` | ホスト固有の systemd unit / timer 定義は利用者が配置 |
-| 利用者用意（非同梱） | `infra/scripts/*` | `backup-local.sh` / `restore-local.sh` / `verify-backup.sh` / `install-backup-timer.sh` / `deploy-mcp-gw-safe.sh` / `build-selfhost.sh` 等のホスト運用スクリプトは利用者が用意 |
-| 利用者用意（非同梱） | `.env`, `bws.env`, API・admin トークン | 秘密情報は Git 追跡外で管理・配置 |
-| 利用者用意（非同梱） | `todo.md`, `docs/integration/remaining-tasks.md`, `evidence/` | 実機固有の運用進捗・証跡は各運用リポジトリ側で管理 |
+| 同梱 | `rust/`, `ui/` | サイドカー本体・承認コンソール UI |
+| 同梱 | `infra/config/*` | ポリシー・PII・allowlist の設定雛形 |
+| 同梱 | `config/templates/*.env.example` | 環境変数雛形（`.env` は Git 追跡外） |
+| 同梱 | `Makefile`, `ci/`, `scripts/`, `.github/workflows/` | ローカルゲート・CI 定義 |
+| 同梱 | `docs/`, `adr/`, `specs/` | 設計書・運用ランブック・ADR・テスト仕様 |
+| 非同梱 | `infra/systemd/*.{service,timer}` | ホスト固有の systemd unit / timer |
+| 非同梱 | `infra/scripts/*` | ホスト配備・バックアップ・復元スクリプト群 |
+| 非同梱 | `.env`, `bws.env`, API/admin トークン | 秘密情報（Git 追跡外で管理・配置） |
+| 非同梱 | `todo.md`, `remaining-tasks.md`, `evidence/` | 実機固有の運用進捗・証跡 |
+
+非同梱の `infra/scripts/*` の例（ランブック内参照）: `backup-local.sh`、
+`restore-local.sh`、`restore-local.d/*`、`verify-backup.sh`、
+`install-backup-timer.sh`、`deploy-mcp-gw-safe.sh`、`build-selfhost.sh`。
 
 ## テンプレート利用者向けチェックリスト
 
