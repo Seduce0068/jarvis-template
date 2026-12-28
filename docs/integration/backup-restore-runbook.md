@@ -15,7 +15,13 @@ generated:
 
 ## 概要
 
-[backup-local.sh](../../infra/scripts/backup-local.sh) が作成した
+> **公開テンプレートでの扱い**: 本 Runbook が参照する `infra/scripts/*`
+> および `infra/systemd/*` は実機ホスト固有の運用資産であり、本テンプレート
+> （`jarvis-template`）には同梱されていません。同梱資産と利用者側で用意する
+> 資産の区分は [README.md](../../README.md) の「同梱資産と利用者用意資産」を
+> 参照してください。
+
+`infra/scripts/backup-local.sh`（公開テンプレート未同梱）が作成した
 ローカルバックアップを復旧する手順。復元対象は以下の3種類。
 
 | 成果物 | 復元先 | 破壊性 |
@@ -27,25 +33,26 @@ generated:
 
 ## 現行推奨: restore-local（2026-11-19 追加）
 
-以下は現行推奨の復元経路である。[restore-local.sh](../../infra/scripts/restore-local.sh) は
-[backup-local.sh](../../infra/scripts/backup-local.sh) の成果物を直接入力とし、
+以下は現行推奨の復元経路である。`infra/scripts/restore-local.sh`（公開テンプレート未同梱）は
+`infra/scripts/backup-local.sh`（公開テンプレート未同梱）の成果物を直接入力とし、
 OCI / rclone / `op` に依存しない。設計と決定理由は
 [ローカル復元設計](local-restore-design.md) に記載（本 Runbook と相互リンク）。
 後述の手順 1〜3 はレガシー手順としてそのまま保持する（実行ユーザーの扱いの違いは下記を参照）。
 
 **実行ユーザーは root に固定する。** バックアップ dir は `postgres:postgres 0700`
-（[install-backup-timer.sh:163-165](../../infra/scripts/install-backup-timer.sh)）であり、
+（`infra/scripts/install-backup-timer.sh`、公開テンプレート未同梱）であり、
 一般ユーザー（`testuser` 等）は manifest を読めない。逆に `sudo -u postgres` で
 スクリプト全体を起動すると polkit により `systemctl stop` が拒否される。
 したがって下記 3 コマンドはすべて `sudo bash ...`（root）で実行する。
 DB 接続はスクリプト内の `psql()` ラッパーが
 `sudo -u postgres psql` へ集約するため、利用者が `sudo -u postgres` を
-明示する必要はない（[pg.sh](../../infra/scripts/restore-local.d/pg.sh) の
+明示する必要はない（`infra/scripts/restore-local.d/pg.sh`、公開テンプレート未同梱の
 `psql` 呼び出しも export された同ラッパー経由になる）。
 
 ### 三段の安全レベル（dry-run → 隔離 → 本番）
 
 ```bash
+# ※ 以下の infra/scripts/restore-local.sh はホスト側で用意するスクリプト（公開テンプレート未同梱）を想定
 # 1) dry-run: 検証と計画のみ。ファイル書き込み・サービス停止なし。
 #    ※ systemd timer 生成バックアップ（ProtectHome=yes）は git アーカイブを含まないため --skip-git を付与する。
 sudo bash infra/scripts/restore-local.sh --latest --skip-git
@@ -68,11 +75,11 @@ sudo bash infra/scripts/restore-local.sh --latest --skip-git --apply --confirm
 
 **`jarvis-backup.timer` の停止は必須前提**: `jarvis-backup.timer` は
 `OnCalendar=daily` + `Persistent=true`
-（[unit](../../infra/systemd/jarvis-backup.timer)）のため、`pg.sh` が本番
+（`infra/systemd/jarvis-backup.timer`、公開テンプレート未同梱）のため、`pg.sh` が本番
 `jarvis` DB を DROP/CREATE する窓
-（[pg.sh:119-144](../../infra/scripts/restore-local.d/pg.sh)）に発動すると、
+（`infra/scripts/restore-local.d/pg.sh`、公開テンプレート未同梱）に発動すると、
 pg_dump の失敗、または「旧 DB を含む set が COMPLETE 付きで残る」事象を起こす。
-[restore-local.sh](../../infra/scripts/restore-local.sh) は `--apply` 時に
+`infra/scripts/restore-local.sh`（公開テンプレート未同梱）は `--apply` 時に
 `SERVICE_INVENTORY` 経由で timer を停止し、EXIT trap で元の active/enabled 状態へ
 復元する（dry-run では停止しない）。手動で本番反映する場合は、
 後述「本番反映（要判断・破壊的）」の timer 停止チェックを必ず実施する。
@@ -192,8 +199,8 @@ curl -fsS -X DELETE "http://127.0.0.1:6333/collections/${COLLECTION}"
 ```
 
 **現状（2026-11-19 時点）**: 隔離復元は
-[restore-local.sh](../../infra/scripts/restore-local.sh) の `--apply` で自動化済み。
-さらに `infra/scripts/test-restore-local.sh` が合成フィクスチャで
+`infra/scripts/restore-local.sh`（公開テンプレート未同梱）の `--apply` で自動化済み。
+さらに `infra/scripts/test-restore-local.sh`（公開テンプレート未同梱）が合成フィクスチャで
 dry-run / apply 経路を自動検証する（本番リソース非接触を多重ガード）。
 件数は実行時の `result: ok=N fail=0` を参照し、固定値は本文に記載しない。
 実機の隔離先復元演習（S9）は残る（自動テストは完了、実機演習はユーザー承認待ち）。
@@ -201,7 +208,7 @@ dry-run / apply 経路を自動検証する（本番リソース非接触を多�
 
 ## 手順3: 設定ファイルを一時ディレクトリへ展開（非破壊）
 
-現行の [backup-local.sh](../../infra/scripts/backup-local.sh) は設定を
+現行の `infra/scripts/backup-local.sh`（公開テンプレート未同梱）は設定を
 `config-<basename>` の個別ファイルとして保存する（例:
 `config-casbin_model.conf`）。`config-policy.tar` は生成されない。
 
@@ -252,7 +259,7 @@ rm -rf "$TMP"
 
 上記「安全原則」の `make verify-backup` は、当時ヘルプ上「読み取り専用」と
 記載されていたが、実際は `Makefile` の `install` で
-[verify-backup.sh](../../infra/scripts/verify-backup.sh) を
+`infra/scripts/verify-backup.sh`（公開テンプレート未同梱）を
 `/opt/jarvis/scripts/verify-backup.sh` へ同期してから実行していた。
 つまりスクリプト同期（書き込み）を含み、読み取り専用ではなかった。
 スクリプト本体はバックアップデータを変更しない読み取り専用実装
@@ -279,14 +286,14 @@ rm -rf "$TMP"
 - timer unit の実機再適用（repo 側は `--repo-dir` 対応済み、実機は未再適用）
 
 **注**: Qdrant 隔離復元の自動スクリプトは
-[restore-local.sh](../../infra/scripts/restore-local.sh) として実装済みのため、
+`infra/scripts/restore-local.sh`（公開テンプレート未同梱）として実装済みのため、
 上記の残課題からは除外した（本番反映は `--confirm` + ユーザー承認時のみ）。
 
 ## 承認待ち実機タスクの実行手順
 
 timer unit 再適用・MIG migration unit 配線・S9 実復元演習・バックアップ外部化・
 Grafana 認証・Webhook 公開範囲の「確認 → 修正 → 再確認」手順は、
-[残タスク一覧](remaining-tasks.md) の「承認待ち実機タスクの実行手順」節に
+実運用リポジトリ側の `docs/integration/remaining-tasks.md`（公開テンプレート未同梱）の「承認待ち実機タスクの実行手順」節に
 一元化した。復元に固有の操作は本 Runbook の「現行推奨」および
 「手順1〜3」を参照する。MIG のみ、復元直後の service 起動確認に直結するため
 下記に抜粋を置く（比較・判断の詳細は残タスク一覧の MIG 節）。
@@ -296,8 +303,8 @@ Grafana 認証・Webhook 公開範囲の「確認 → 修正 → 再確認」手
 `jarvis-migrations.service` は `Type=oneshot` + `RemainAfterExit=yes` の
 共有 migration 実行 unit で、policy / context が `After=` + `Wants=` で
 引く。通常デプロイの
-[build-selfhost.sh](../../infra/scripts/build-selfhost.sh) と
-[install-backup-timer.sh](../../infra/scripts/install-backup-timer.sh) の
+`infra/scripts/build-selfhost.sh`（公開テンプレート未同梱）と
+`infra/scripts/install-backup-timer.sh`（公開テンプレート未同梱）の
 `--apply` の両方で配置され、`Wants=` 経由で起動するため個別 `enable` は不要。
 `ExecStart` は `/usr/local/bin/cargo sqlx migrate run` を使うため、
 sqlx-cli（`cargo-sqlx`）が service の PATH に無いと unit は `failed` になる
@@ -320,7 +327,7 @@ migration 成功は証明されない。下記の再確認では
 `Requires=jarvis-migrations.service` + `After=jarvis-migrations.service`
 を追加するか、`ExecStartPre=` で migration 完了を検査する方法がある。
 今回は unit を変更せず、記述訂正と選択肢の記録に留める
-（詳細は [残タスク一覧](remaining-tasks.md) の MIG 節）。
+（詳細は実運用リポジトリ側の `docs/integration/remaining-tasks.md`、公開テンプレート未同梱の MIG 節）。
 
 ```bash
 #!/usr/bin/env bash

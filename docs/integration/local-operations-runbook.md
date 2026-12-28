@@ -16,6 +16,12 @@ generated:
 
 ## 概要
 
+> **公開テンプレートでの扱い**: 本 Runbook で参照する `infra/scripts/*`
+> および `infra/systemd/*` は実機ホスト固有の運用資産であり、本テンプレート
+> （`jarvis-template`）には同梱されていません。同梱資産と利用者側で用意する
+> 資産の区分は [README.md](../../README.md) の「同梱資産と利用者用意資産」を
+> 参照してください。
+
 OCI は使用しない（[ADR-0004](../../adr/0004-local-only-no-oci.md)）。
 JARVIS のコアサービスはローカルの Kubuntu 上で systemd unit として稼働し、
 health エンドポイントは `127.0.0.1` にのみバインドする（外部アクセスは
@@ -259,13 +265,13 @@ curl -q -s -o /dev/null -w '%{http_code}\n' -m 2 \
   http://127.0.0.1:8082/health
 ```
 
-自動スクリプトは同じ形式の退避ファイルを作り、失敗時に自動ロールバックする。
+自動スクリプト（いずれも公開テンプレート未同梱、ホスト側で用意）は同じ形式の退避ファイルを作り、失敗時に自動ロールバックする。
 
-- `infra/scripts/deploy-mcp-gw-safe.sh`
+- `infra/scripts/deploy-mcp-gw-safe.sh`（公開テンプレート未同梱）
   - unit / allowlist: `.bak-<timestamp>`
   - バイナリ: `.prev-<timestamp>`
   - 再起動・事後 E2E 失敗時に自動で復元する。
-- `infra/scripts/install-backup-timer.sh`
+- `infra/scripts/install-backup-timer.sh`（公開テンプレート未同梱）
   - unit / timer / script: `.bak-<timestamp>`
   - ERR trap で自動で復元する。
 
@@ -295,7 +301,7 @@ verify-backup.sh（`../../infra/scripts/verify-backup.sh`、公開テンプレ�
 ### 現行手順（2026-11-18 更新）
 
 - `make verify-backup` は**真に読み取り専用**。作業コピーの
-  `infra/scripts/verify-backup.sh` を `sudo -u postgres` で実行し、
+  `infra/scripts/verify-backup.sh`（公開テンプレート未同梱）を `sudo -u postgres` で実行し、
   `/opt` への書き込みは行わない。
 
   ```bash
