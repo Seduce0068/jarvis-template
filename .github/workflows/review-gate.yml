@@ -22,7 +22,8 @@ on:
         default: self-hosted
         options:
           - self-hosted
-          - ubuntu-latest
+          - ubuntu-24.04
+          - ubuntu-26.04
 
 permissions:
   contents: read
@@ -39,12 +40,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        # I84-A: 可変タグ @v4 をフル SHA へ固定し、バージョンをコメント併記する。
-        # 11d5960a326750d5838078e36cf38b85af677262 = actions/checkout v4
-        #   (refs/tags/v4 を 2026-11-20 に解決, commit
-        #   "backport fixes to releases-v4 (#2524)", 2026-07-16)
-        # 更新時は refs/tags/v4 の解決 SHA を再確認し、このコメントも更新する。
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        # I84-A: 可変タグ @v7 をフル SHA へ固定し、バージョンをコメント併記する。
+        # 3d3c42e5aac5ba805825da76410c181273ba90b1 = actions/checkout v7.0.1
+        # 更新時は refs/tags/v7 の解決 SHA を再確認し、このコメントも更新する。
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Review the PR head, not the default branch (manual dispatch only).
           ref: refs/pull/${{ github.event.inputs.pr_number }}/head
