@@ -35,8 +35,8 @@ jobs:
     # GitHub API の現行 SHA を照合し、タグの付け替えを fail-closed で検知する。
     # オフライン時は未検証警告のみ。タグを付け替える場合は上の記録 SHA も
     # 同じコミットで更新すること。
-    # 2026-12-19: Wave 23A SHA ピン留め方針に従い、現行 v1 解決先コミット SHA へ固定。
-    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@53f48f1dd3d6a3fc524966a389fc640fe9fd515d # v1
+    # 2026-12-30: v1 更新（repo-hygiene ファサード追加）に伴い、v1 コミット SHA へ固定。
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@1f414990afb6a3fdc2c790806e87bce5770d1dc2 # v1
     with:
       warn_rs_bytes: 45000
       max_rs_bytes: 49999
@@ -147,9 +147,3 @@ jobs:
         DEPENDENCY_AUDIT_FETCH=1 make safety-test
         bash ci/scripts/test-review-run.sh
         make ui-test
-
-  lint-gates:
-    if: github.event_name == 'pull_request'
-    uses: Seduce0068/workflows/.github/workflows/lint-gates.yml@53f48f1dd3d6a3fc524966a389fc640fe9fd515d # v1
-    with:
-      mode: diff
