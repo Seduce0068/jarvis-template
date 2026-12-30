@@ -72,7 +72,7 @@ Git 追跡外で管理してください。
 配布・利用前に以下を必ず置換・確認してください。
 
 - `rust/Cargo.toml` と `ui/Cargo.toml` の `authors` / `repository`（プレースホルダが残っています）
-- `LICENSE` への著作権者表示（氏名・年）と、適用ライセンスの宣言（AGPL-3.0-or-later）
+- `LICENSE` への著作権者表示（氏名・年）と、適用ライセンスの宣言（MIT）
 - API トークンと承認用 admin トークンの両方（admin トークン未設定時は API トークンで
   承認できる互換動作があり、自己承認を防げません。本番運用では必ず両方を設定してください）
 - ローカル運用用の systemd unit とバックアップ設定
@@ -83,4 +83,4 @@ Git 追跡外で管理してください。
 
 ## ライセンス
 
-[AGPL-3.0-or-later](./LICENSE)
+[MIT License](./LICENSE)

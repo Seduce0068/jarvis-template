@@ -32,8 +32,25 @@
 #     - webpki-root-certs 1.0.9: 1.0.12 へ更新。
 #   再評価時点の残件は vulnerability 0 件（rust/Cargo.lock）。
 #
+# 2026-12-30 一時 ignore（unmaintained 警告 3 件のみ）:
+#   cargo audit 0.23 は --deny なしの既定で unmaintained 警告を許容し、
+#   終了コードを変えない。それでも解消手段のない下記 3 件を追跡対象として
+#   明示するため最小限 ignore する。vulnerability は ignore せず、
+#   patch 版があるものは Cargo.lock を更新して解消し fail-closed を維持する。
+#     - RUSTSEC-2026-0543 (chrono 0.4.45/0.4.46): unmaintained。
+#       影響: 保守停止による将来の未修正リスク（既知の脆弱性ではない）。
+#       解除条件: chrono が lock から除去されるか保守継続の代替へ移行。
+#     - RUSTSEC-2024-0436 (paste 1.0.15): unmaintained。
+#       影響: 保守停止による将来の未修正リスク（既知の脆弱性ではない）。
+#       解除条件: paste 依存が lock から除去されるか代替へ移行。
+#     - RUSTSEC-2026-0192 (ttf-parser 0.25.1): unmaintained。
+#       影響: 保守停止による将来の未修正リスク（既知の脆弱性ではない）。
+#       解除条件: ttf-parser 依存が lock から除去されるか代替へ移行。
+#   解除条件を満たした時点で該当 ID を削除し、期限前に継続理由を再評価する。
+# 再評価日: 2027-03-31T23:59:59+09:00
+#
 # 一時 ignore の追加ルール:
-#   - 対象 vulnerability の RUSTSEC ID は `cargo audit --json` の実測出力から
+#   - 対象 advisory の RUSTSEC ID は `cargo audit --json` の実測出力から
 #     転記する（推測しない）。
 #   - 各エントリに理由・影響・解除条件をコメントで添える。
 #   - ファイル内に `# 再評価日: <RFC3339>` を 1 行だけ置く。gate は ignore が
@@ -42,7 +59,11 @@
 #   - 期限までに解除条件を満たすか、継続理由を更新する。根拠の無い ignore は
 #     削除する。
 [advisories]
-ignore = []
+ignore = [
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2024-0436",
+    "RUSTSEC-2026-0192",
+]
 
 # unmaintained / unsound / notice は情報警告として扱い、既定では終了コードを
 # 変えない（--deny を付けない）。ui 側の allowed warnings はこの方針で許容する。
