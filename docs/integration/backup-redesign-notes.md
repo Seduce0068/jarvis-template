@@ -13,6 +13,8 @@ generated:
 status: draft
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 ## 背景（根拠）
 
 - [adr/0004-local-only-no-oci.md](../../adr/0004-local-only-no-oci.md): 実行基盤はローカル Kubuntu + systemd。OCI は使用しない。バックアップ保存先の再決定は未解決。
