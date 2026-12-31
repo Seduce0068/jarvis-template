@@ -29,7 +29,7 @@ LaTeX** workflow defined in
 - **Implement ALL calculations in `calc.rs`** — no magic numbers in Markdown.
 - **Use LaTeX math syntax** (`$...$`, `$$...$$`) for formulas in `report.md`.
 - **Reference `calc.rs` via MPE `@import`** — do not duplicate logic in Markdown.
-- **Keep `dist/` separate** — generated files go to `dist/`, never commit to main branch.
+- **Keep `dist/` separate** — generated files go to `dist/`, never commit to master branch.
 
 ### Calculation Integrity
 
@@ -60,7 +60,7 @@ Before marking any task complete in this directory:
 ### Prohibited Actions
 
 - ❌ Rewriting unrelated files in this directory
-- ❌ Publishing `dist/` artifacts to main branch
+- ❌ Publishing `dist/` artifacts to master branch
 - ❌ Running unverified Code Chunks
 - ❌ Hardcoding calculated values in `report.md`
 - ❌ Enabling automatic script execution globally
@@ -71,7 +71,7 @@ Before marking any task complete in this directory:
 
 ```bash
 # Verify calculations
-cd <home>/work/jarvis/jarvis/docs/architecture
+cd docs/architecture
 rust-script calc.rs
 
 # Optional local verification (skips cleanly if the tool is absent)

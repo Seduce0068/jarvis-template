@@ -98,8 +98,8 @@ systemd units on the local host. 本テンプレートには `infra/`（systemd 
 
 ### CI/CD
 
-Pushes to `main` and pull requests run `.github/workflows/ci.yml`, which
-delegates to the shared `Seduce0068/workflows` `rust-gates.yml@v1` workflow
+Pushes to `master` and pull requests run `.github/workflows/ci.yml`, which
+delegates to the SHA-pinned `Seduce0068/workflows` `rust-gates.yml` workflow
 (fmt, check, test, clippy) with `working_directory: rust`.
 
 `ci/review-gate.yml` is the (unwired) 3-stage reference pipeline: it includes
