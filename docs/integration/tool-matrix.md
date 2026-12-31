@@ -111,7 +111,7 @@ generated:
   - `ProtectHome=yes` → `ProtectHome=read-only`（`/home` を読み取り専用で参照可能に）
   - `JARVIS_MCP_GW_BASE_DIR` を明示（読み取り境界を unit 上で明確化）。
     unit のフォールバック値は
-    `<home>/work/jarvis/jarvis`
+    `<home>/work/repos/jarvis`
     （`infra/systemd/jarvis-mcp-gw.service` の `Environment=` 行、実機は上書き値を優先）。
   - デプロイ実態に合わせて `User`/`Group` を `testuser` に同期
 - `infra/config/mcp_allowlist.toml`
@@ -131,7 +131,7 @@ generated:
 ### デプロイ手順（要root）
 
 ```bash
-cd ~/work/jarvis/jarvis
+cd ~/work/repos/jarvis
 bash infra/scripts/deploy-mcp-gw-safe.sh              # 乾燥実行（差分・スモーク確認）
 sudo bash infra/scripts/deploy-mcp-gw-safe.sh --apply # 同期・再起動・事後E2Eまで
 bash infra/scripts/check-deploy-drift.sh              # RESULT: OK を確認
