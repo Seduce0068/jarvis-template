@@ -1,0 +1,11 @@
+# Synthetic credential-shaped URI examples in tests/docs (false positives). No real secrets.
+5be222f3dd2296ec9945677fd219ba28a042a657:rust/jarvis-context/src/builder/log_safety_tests.rs:generic-credential-uri:11
+f3a94b7978948b81ed6ed0bbfc74157db304f87e:rust/jarvis-context/src/http/tests/mod.rs:generic-credential-uri:43
+f3a94b7978948b81ed6ed0bbfc74157db304f87e:rust/jarvis-policy/src/persistence/tests.rs:generic-credential-uri:625
+62d07709a34c05c5c1ad4220ff7b4640a01c4ff9:rust/jarvis-context/src/grpc.rs:generic-credential-uri:812
+62d07709a34c05c5c1ad4220ff7b4640a01c4ff9:rust/jarvis-context/src/http.rs:generic-credential-uri:1124
+62d07709a34c05c5c1ad4220ff7b4640a01c4ff9:rust/jarvis-event/src/main.rs:generic-credential-uri:197
+62d07709a34c05c5c1ad4220ff7b4640a01c4ff9:rust/jarvis-context/src/builder.rs:generic-credential-uri:4435
+62d07709a34c05c5c1ad4220ff7b4640a01c4ff9:rust/jarvis-context/src/main.rs:generic-credential-uri:197
+62d07709a34c05c5c1ad4220ff7b4640a01c4ff9:rust/jarvis-policy/src/persistence.rs:generic-credential-uri:1642
+62d07709a34c05c5c1ad4220ff7b4640a01c4ff9:rust/jarvis-policy/src/main.rs:generic-credential-uri:145
