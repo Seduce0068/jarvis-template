@@ -13,6 +13,8 @@ generated:
 status: draft
 ---
 
+<!-- markdownlint-disable MD013 -->
+
 ## 背景（根拠）
 
 - [adr/0004-local-only-no-oci.md](../../adr/0004-local-only-no-oci.md): 実行基盤はローカル Kubuntu + systemd。OCI は使用しない。バックアップ保存先の再決定は未解決。
@@ -230,7 +232,7 @@ ExecStart パスだけ直しても導入可能にならない。**BK-1 の保存
 実機導入には以下をユーザーが実行する必要がある:
 
 ```bash
-cd ~/work/jarvis/jarvis
+cd ~/work/repos/jarvis
 sudo bash infra/scripts/install-backup-timer.sh --apply
 systemctl list-timers jarvis-backup.timer --no-pager
 ```
