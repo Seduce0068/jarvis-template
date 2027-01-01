@@ -7,7 +7,9 @@ use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -59,7 +61,13 @@ fn repo_root() -> PathBuf {
 
 fn is_executable_file(path: &Path) -> bool {
     match fs::metadata(path) {
+        #[cfg(unix)]
         Ok(meta) if meta.is_file() => meta.permissions().mode() & 0o111 != 0,
+        #[cfg(not(unix))]
+        Ok(meta) if meta.is_file() => {
+            let _ = meta;
+            true
+        }
         _ => false,
     }
 }
@@ -78,6 +86,17 @@ fn find_executable(name: &str) -> Option<PathBuf> {
         let candidate = dir.join(name);
         if is_executable_file(&candidate) {
             return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            let pathext = env::var("PATHEXT")
+                .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+            for ext in pathext.split(';').filter(|e| !e.is_empty()) {
+                let with_ext = dir.join(format!("{name}{ext}"));
+                if is_executable_file(&with_ext) {
+                    return Some(with_ext);
+                }
+            }
         }
     }
     None
@@ -102,12 +121,13 @@ impl TempFile {
                 "{prefix}-{}-{nanos}-{id}",
                 std::process::id()
             ));
-            match OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)
+            let mut opts = OpenOptions::new();
+            opts.read(true).write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                opts.mode(0o600);
+            }
+            match opts.open(&path)
             {
                 Ok(file) => return Ok(TempFile { path, file }),
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -169,7 +189,16 @@ fn main() -> ExitCode {
         .stdout
         .split(|&byte| byte == 0)
         .filter(|part| !part.is_empty())
-        .map(|part| OsString::from_vec(part.to_vec()))
+        .map(|part| {
+            #[cfg(unix)]
+            {
+                OsString::from_vec(part.to_vec())
+            }
+            #[cfg(not(unix))]
+            {
+                OsString::from(String::from_utf8_lossy(part).into_owned())
+            }
+        })
         .collect();
     if scripts.is_empty() {
         eprintln!("FAIL: no tracked *.sh files to check");
