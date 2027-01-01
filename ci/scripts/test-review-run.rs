@@ -5,6 +5,7 @@
 use std::env;
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -58,7 +59,13 @@ fn repo_root() -> PathBuf {
 
 fn is_executable_file(path: &Path) -> bool {
     match fs::metadata(path) {
+        #[cfg(unix)]
         Ok(meta) if meta.is_file() => meta.permissions().mode() & 0o111 != 0,
+        #[cfg(not(unix))]
+        Ok(meta) if meta.is_file() => {
+            let _ = meta;
+            true
+        }
         _ => false,
     }
 }
@@ -80,6 +87,7 @@ impl TempDir {
             let path = base.join(format!("{prefix}-{}-{nanos}-{id}", std::process::id()));
             match fs::create_dir(&path) {
                 Ok(()) => {
+                    #[cfg(unix)]
                     let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o700));
                     return Ok(TempDir { path });
                 }
@@ -193,6 +201,7 @@ fn main() -> ExitCode {
             eprintln!("ERROR: failed to create stub runner '{name}': {err}");
             return ExitCode::from(1);
         }
+        #[cfg(unix)]
         if let Err(err) = fs::set_permissions(&path, fs::Permissions::from_mode(0o755)) {
             eprintln!("ERROR: failed to chmod stub runner '{name}': {err}");
             return ExitCode::from(1);
