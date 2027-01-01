@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -1147,7 +1148,16 @@ fn main() -> ExitCode {
         .stdout
         .split(|&byte| byte == 0)
         .filter(|part| !part.is_empty())
-        .map(|part| OsString::from_vec(part.to_vec()))
+        .map(|part| {
+            #[cfg(unix)]
+            {
+                OsString::from_vec(part.to_vec())
+            }
+            #[cfg(not(unix))]
+            {
+                OsString::from(String::from_utf8_lossy(part).into_owned())
+            }
+        })
         .collect();
     if files.is_empty() {
         eprintln!("FAIL: no tracked *.toml files to check");
