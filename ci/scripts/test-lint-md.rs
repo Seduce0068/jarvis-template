@@ -12,8 +12,9 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+#[cfg(unix)]
 use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
@@ -267,6 +268,7 @@ impl TempDir {
         for attempt in 0..1000u32 {
             let path = base.join(format!(".{tag}-{pid}-{nanos}-{attempt}"));
             let mut builder = DirBuilder::new();
+            #[cfg(unix)]
             builder.mode(0o700);
             match builder.create(&path) {
                 Ok(()) => return Some(Self { path }),
@@ -359,21 +361,44 @@ fn resolve_target_bin(tmp: &TempDir, gate: &Path) -> Option<PathBuf> {
 
 fn is_executable(path: &Path) -> bool {
     match fs::metadata(path) {
-        Ok(meta) => meta.is_file() && (meta.permissions().mode() & 0o111 != 0),
+        Ok(meta) => {
+            if !meta.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                meta.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        }
         Err(_) => false,
     }
 }
 
 fn find_executable_in(path_var: &OsStr, name: &str) -> Option<PathBuf> {
-    for component in path_var.as_bytes().split(|&b| b == b':') {
-        let dir = if component.is_empty() {
+    for component in env::split_paths(path_var) {
+        let dir = if component.as_os_str().is_empty() {
             PathBuf::from(".")
         } else {
-            PathBuf::from(OsString::from_vec(component.to_vec()))
+            component
         };
         let candidate = dir.join(name);
         if is_executable(&candidate) {
             return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            let pathext = env::var_os("PATHEXT")
+                .unwrap_or_else(|| OsString::from(".COM;.EXE;.BAT;.CMD"));
+            for ext in pathext.to_string_lossy().split(';').filter(|e| !e.is_empty()) {
+                let candidate = dir.join(format!("{name}{ext}"));
+                if is_executable(&candidate) {
+                    return Some(candidate);
+                }
+            }
         }
     }
     None
@@ -381,9 +406,12 @@ fn find_executable_in(path_var: &OsStr, name: &str) -> Option<PathBuf> {
 
 fn write_executable(path: &Path, content: &[u8]) -> Option<()> {
     fs::write(path, content).ok()?;
-    let mut perms = fs::metadata(path).ok()?.permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(path, perms).ok()?;
+    #[cfg(unix)]
+    {
+        let mut perms = fs::metadata(path).ok()?.permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(path, perms).ok()?;
+    }
     Some(())
 }
 
@@ -524,9 +552,12 @@ impl Harness {
 
         fs::create_dir_all(&bin_no_npx).ok()?;
         fs::copy(bin.join("git"), bin_no_npx.join("git")).ok()?;
-        let mut perms = fs::metadata(bin_no_npx.join("git")).ok()?.permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(bin_no_npx.join("git"), perms).ok()?;
+        #[cfg(unix)]
+        {
+            let mut perms = fs::metadata(bin_no_npx.join("git")).ok()?.permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(bin_no_npx.join("git"), perms).ok()?;
+        }
 
         for tool in TOOLS {
             let dest = bin_no_npx.join(tool);
@@ -534,7 +565,14 @@ impl Harness {
                 continue;
             }
             if let Some(source) = find_executable_in(&host_path, tool) {
-                let _ = symlink(&source, &dest);
+                #[cfg(unix)]
+                {
+                    let _ = symlink(&source, &dest);
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = fs::copy(&source, &dest);
+                }
             }
         }
 
@@ -777,7 +815,16 @@ impl Harness {
 fn status_code(status: ExitStatus) -> i32 {
     match status.code() {
         Some(code) => code,
-        None => 128 + status.signal().unwrap_or(0),
+        None => {
+            #[cfg(unix)]
+            {
+                128 + status.signal().unwrap_or(0)
+            }
+            #[cfg(not(unix))]
+            {
+                1
+            }
+        }
     }
 }
 
