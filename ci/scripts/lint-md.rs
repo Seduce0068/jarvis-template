@@ -33,7 +33,9 @@ use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder};
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -62,6 +64,7 @@ impl TempDir {
         for attempt in 0..1000u32 {
             let path = base.join(format!(".lint-md-{pid}-{nanos}-{attempt}"));
             let mut builder = DirBuilder::new();
+            #[cfg(unix)]
             builder.mode(0o700);
             match builder.create(&path) {
                 Ok(()) => return Some(Self { path }),
@@ -87,8 +90,35 @@ fn env_nonempty(key: &str) -> Option<OsString> {
     env::var_os(key).filter(|v| !v.is_empty())
 }
 
+#[cfg(unix)]
+fn os_bytes(value: &OsStr) -> &[u8] {
+    value.as_bytes()
+}
+
+#[cfg(not(unix))]
+fn os_bytes(value: &OsStr) -> &[u8] {
+    value.as_encoded_bytes()
+}
+
+#[cfg(unix)]
+fn os_from_bytes(bytes: Vec<u8>) -> OsString {
+    OsString::from_vec(bytes)
+}
+
+#[cfg(not(unix))]
+fn os_from_bytes(bytes: Vec<u8>) -> OsString {
+    OsString::from(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn lossy(value: &OsStr) -> String {
-    String::from_utf8_lossy(value.as_bytes()).into_owned()
+    #[cfg(unix)]
+    {
+        String::from_utf8_lossy(value.as_bytes()).into_owned()
+    }
+    #[cfg(not(unix))]
+    {
+        value.to_string_lossy().into_owned()
+    }
 }
 
 fn absolutize(path: PathBuf) -> PathBuf {
@@ -149,12 +179,12 @@ fn normalize_entries(raw: &[u8]) -> Vec<OsString> {
     if raw.contains(&0u8) {
         raw.split(|&b| b == 0)
             .filter(|field| !field.is_empty())
-            .map(|field| OsString::from_vec(field.to_vec()))
+            .map(|field| os_from_bytes(field.to_vec()))
             .collect()
     } else {
         raw.split(|&b| b == b'\n')
             .filter(|line| !line.is_empty())
-            .map(|line| OsString::from_vec(line.to_vec()))
+            .map(|line| os_from_bytes(line.to_vec()))
             .collect()
     }
 }
@@ -174,7 +204,19 @@ fn git_listing(args: Vec<OsString>, all_flag: &str, fail_msg: &str) -> Result<Ve
 
 fn is_executable(path: &Path) -> bool {
     match fs::metadata(path) {
-        Ok(meta) => meta.is_file() && (meta.permissions().mode() & 0o111 != 0),
+        Ok(meta) => {
+            if !meta.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                meta.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        }
         Err(_) => false,
     }
 }
@@ -184,14 +226,24 @@ fn find_in_path(name: &str) -> bool {
         Some(value) => value,
         None => return false,
     };
-    for component in path.as_bytes().split(|&b| b == b':') {
-        let dir = if component.is_empty() {
+    for component in env::split_paths(&path) {
+        let dir = if component.as_os_str().is_empty() {
             PathBuf::from(".")
         } else {
-            PathBuf::from(OsString::from_vec(component.to_vec()))
+            component
         };
         if is_executable(&dir.join(name)) {
             return true;
+        }
+        #[cfg(windows)]
+        {
+            let pathext = env::var_os("PATHEXT")
+                .unwrap_or_else(|| OsString::from(".COM;.EXE;.BAT;.CMD"));
+            for ext in pathext.to_string_lossy().split(';').filter(|e| !e.is_empty()) {
+                if is_executable(&dir.join(format!("{name}{ext}"))) {
+                    return true;
+                }
+            }
         }
     }
     false
@@ -314,7 +366,7 @@ fn run(tmp: &TempDir) -> Result<i32, String> {
     let mut all = false;
     let mut staged_cli = false;
     if let Some(first) = args.first() {
-        let bytes = first.as_bytes();
+        let bytes = os_bytes(first);
         if bytes == b"--all" {
             all = true;
         } else if bytes == b"--staged" {
@@ -331,9 +383,9 @@ fn run(tmp: &TempDir) -> Result<i32, String> {
         None => false,
         Some(v) if v.is_empty() => false,
         Some(v) => {
-            if v.as_bytes() == b"working" {
+            if os_bytes(&v) == b"working" {
                 false
-            } else if v.as_bytes() == b"staged" {
+            } else if os_bytes(&v) == b"staged" {
                 true
             } else {
                 return Err("invalid MD_LINT_MODE".to_string());
@@ -455,7 +507,7 @@ fn run(tmp: &TempDir) -> Result<i32, String> {
     let mut prefix: Vec<u8> = Vec::new();
     if let Some(root) = &staged_root {
         fs::create_dir_all(root).map_err(|_| "cannot create staged scratch dir".to_string())?;
-        prefix.extend_from_slice(root.as_os_str().as_bytes());
+        prefix.extend_from_slice(os_bytes(root.as_os_str()));
         prefix.push(b'/');
     }
 
@@ -470,10 +522,8 @@ fn run(tmp: &TempDir) -> Result<i32, String> {
             let parent = dest.parent().unwrap_or(root);
             fs::create_dir_all(parent)
                 .map_err(|_| "cannot create staged path dir".to_string())?;
-            let mut show_arg_bytes = Vec::with_capacity(f.as_bytes().len() + 1);
-            show_arg_bytes.push(b':');
-            show_arg_bytes.extend_from_slice(f.as_bytes());
-            let show_arg = OsString::from_vec(show_arg_bytes);
+            let mut show_arg = OsString::from(":");
+            show_arg.push(&f);
             let show = Command::new("git")
                 .arg("show")
                 .arg(&show_arg)
@@ -525,15 +575,21 @@ fn run(tmp: &TempDir) -> Result<i32, String> {
         Vec::new()
     } else {
         let raw: Vec<u8> = match &env_exclude {
-            Some(v) if !v.is_empty() => v.as_bytes().to_vec(),
+            Some(v) if !v.is_empty() => os_bytes(v).to_vec(),
             _ => DEFAULT_EXCLUDES.as_bytes().to_vec(),
         };
         raw.split(|&b| b == b':').map(|part| part.to_vec()).collect()
     };
     if !excludes.is_empty() {
         files.retain(|f| {
-            let bytes = f.as_os_str().as_bytes();
+            let bytes = os_bytes(f.as_os_str());
+            #[cfg(unix)]
             let base_name = bytes.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
+            #[cfg(not(unix))]
+            let base_name = bytes
+                .rsplit(|&b| b == b'/' || b == b'\\')
+                .next()
+                .unwrap_or(&[]);
             !excludes
                 .iter()
                 .any(|x| !x.is_empty() && x.as_slice() == base_name)
@@ -547,7 +603,7 @@ fn run(tmp: &TempDir) -> Result<i32, String> {
         env_nonempty("MARKDOWNLINT_VERSION").unwrap_or_else(|| OsString::from(DEFAULT_VERSION));
     let mut pin = OsString::from("markdownlint-cli@");
     pin.push(&version);
-    let pin_version = version.as_bytes().to_vec();
+    let pin_version = os_bytes(&version).to_vec();
 
     if !find_in_path("npx") {
         return Err("npx is not available".to_string());
